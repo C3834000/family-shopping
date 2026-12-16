@@ -169,6 +169,7 @@ function canonName(name) {
 }
 const STOPW = new Set(['לי', 'לנו', 'גם', 'וגם', 'של', 'עם', 'מה', 'אני', 'אנחנו', 'היום', 'מחר', 'מהסופר', 'מהשוק', 'בדרך', 'תזכור', 'תזכרי', 'לשכוח', 'אל', 'תשכח', 'תשכחי', 'ועוד', 'וכו', 'הבא', 'הבאה']);
 // "לחם חלב שעועית תפוח אדמה תפוזים" -> five items
+const MODS = /^(קצו[ץצ](ה|ים|ות)?|פרו[סש](ה|ים|ות)?|טחו[ןנ](ה|ים|ות)?|מגורד(ת|ים|ות)?|מרוסק(ת|ים|ות)?|קפוא(ה|ים|ות)?|טרי(ה|יה|ים|ות)?|אורגני(ת|ים|ות)?|מלא(ה|ים|ות)?|דל(ת|ים|ות)?|לייט|דיאט|זירו|מעושנ?(ת|ים)?|מתוק(ה|ים|ות)?|חריפ?(ה|ים|ות)?|קלוי(ה|ים|ות)?|מומלח(ת|ים|ות)?|מבושל(ת|ים|ות)?|קלופ(ה|ים|ות)?|גדול(ה|ים|ות)?|קטנ(ה|ים|ות)|קטן|ירוק(ה|ים|ות)?|אדומ(ה|ים|ות)|אדום|צהוב(ה|ים|ות)?|לבנ(ה|ים|ות)|לבן|שחור(ה|ים|ות)?)$/;
 function segmentPart(part) {
   if (/₪|ש["״]?ח|שקל/.test(part)) return [part];
   const toks = part.split(/\s+/).filter(Boolean);
@@ -185,6 +186,8 @@ function segmentPart(part) {
     if (isNum(t)) { if (!cur || cur.name.length) open(); cur.pre.push(toks[i]); i++; continue; }
     if (t === 'וחצי' && cur && !cur.name.length) { cur.pre.push(toks[i]); i++; continue; }
     if (unitOf(t) && i < toks.length - 1) { if (!cur || cur.name.length) open(); cur.pre.push(toks[i]); i++; continue; }
+    // a describing word stays with its product: "כרוב קצוץ", "גבינה מגורדת", "שעועית קפואה"
+    if (cur && cur.name.length && !cur.done && MODS.test(t)) { cur.name.push(toks[i]); i++; continue; }
     let hit = 0;
     for (let L = Math.min(4, toks.length - i); L >= 1; L--) {
       const ph = toks.slice(i, i + L).map(clean);
@@ -239,7 +242,7 @@ function makeQuestion(s, forcedItem) {
 }
 
 /* ---------- state + sync ---------- */
-const COLS = ['items', 'msgs', 'weekly', 'prices', 'meta', 'trips', 'members'];
+const COLS = ['items', 'msgs', 'weekly', 'prices', 'meta', 'trips', 'members', 'lists'];
 let H = LS.get('shop.h', null);           // {hid, secret}
 let ME = LS.get('shop.me', null);         // {id, name}
 let D = {}, SEQ = 0, OUT = [], loaded = false;
@@ -544,7 +547,7 @@ let tab = 'chat', rT;
 const renderSoon = () => { cancelAnimationFrame(rT); rT = requestAnimationFrame(render); };
 function render() {
   if (!H || !ME) return;
-  renderHead(); if (tab === 'chat') renderChat(); if (tab === 'list') renderList(); if (tab === 'weekly') renderWeekly();
+  renderHead(); if (tab === 'chat') renderChat(); if (tab === 'list') renderList(); if (tab === 'weekly') renderLists();
   if (!$('#shop').hidden) renderShop();
 }
 function renderHead() {
@@ -619,8 +622,8 @@ function groupBy(list, order) {
 function renderList() {
   const t = totals(), need = items().filter(it => rem(it) > 0), cart = items().filter(it => rem(it) <= 0);
   const last = all('trips').sort((a, b) => b.at - a.at)[0];
-  let html = `<div class="sum"><div><div class="big">כ־${fmt(t.left)} ₪</div><small>${t.need} פריטים${t.noPrice ? ` · ${t.noPrice} בלי מחיר` : ''}${last ? ` · קנייה אחרונה: כ־${fmt(last.total)} ₪` : ''}</small></div>
-    <button type="button" class="shopbtn" data-act="open-shop">${svg('cart')}<span>${trip()?.active ? 'חזרה לקנייה' : 'התחלת קנייה'}</span></button></div>`;
+  let html = need.length || cart.length ? `<div class="sum"><b class="big">כ־${fmt(t.left)} ₪</b><small>${t.need} פריטים${t.noPrice ? ` · ${t.noPrice} בלי מחיר` : ''}</small>
+    ${need.length ? `<button type="button" class="mini" data-act="lsave" aria-label="שמירת הרשימה בשם">💾 שמירה</button>` : ''}</div>` : '';
   if (!need.length && !cart.length) html += `<p class="note">הרשימה ריקה. כתבו בצ'אט מה צריך, או סמנו פריטים ברשימה השבועית.</p>`;
   for (const [cat, arr] of groupBy(need, CATS())) {
     const sub = arr.reduce((s, it) => s + (it.price != null ? it.price * rem(it) : 0), 0);
@@ -630,15 +633,74 @@ function renderList() {
   $('#list').innerHTML = html;
 }
 const wsel = new Set(LS.get('shop.wsel', []));
-function renderWeekly() {
+let curL = LS.get('shop.curL', 'weekly');
+const lsel = new Map();
+const curList = () => D.lists?.[curL] ? { ...D.lists[curL], id: curL } : null;
+const savedLists = () => all('lists').sort((a, b) => a.at - b.at);
+function listChips() {
+  const L = savedLists(); if (curL !== 'weekly' && !D.lists[curL]) curL = 'weekly';
+  return `<div class="lchips"><button type="button" class="${curL === 'weekly' ? 'on' : ''}" data-lsel="weekly">השבועית</button>${L.map(l => `<button type="button" class="${curL === l.id ? 'on' : ''}" data-lsel="${esc(l.id)}">${esc(l.name)}</button>`).join('')}<button type="button" data-act="lnew">+ רשימה חדשה</button></div>`;
+}
+function renderLists() { const chips = listChips(); if (curL === 'weekly') renderWeekly(chips); else renderSaved(chips); }
+function renderSaved(chips) {
+  const l = curList(), its = (l.items || []).map(x => ({ ...x, cat: catName(x.cat || catOf(x.name)) }));
+  if (!lsel.has(l.id)) lsel.set(l.id, new Set(its.map(x => x.i)));
+  const sel = lsel.get(l.id); for (const k of [...sel]) if (!its.some(x => x.i === k)) sel.delete(k);
+  const inList = new Set(items().filter(it => rem(it) > 0).map(it => norm(it.name)));
+  let html = chips + `<div class="lhead"><h2>${esc(l.name)}</h2><button type="button" class="btn" data-act="lren">שינוי שם</button><button type="button" class="btn" data-act="lupd">עדכון מהרשימה</button><button type="button" class="btn del" data-act="ldel">מחיקה</button></div>`;
+  if (!its.length) html += `<div class="empty"><p>הרשימה ריקה. כתבו למטה מה להוסיף לה, למשל: חלב, 2 לחם, ביצים.</p></div>`;
+  for (const [cat, arr] of groupBy(its.map(x => ({ ...x, at: 0 })), CATS())) {
+    html += `<div class="cat" style="--c:${catColor(cat)}"><span><i class="dot"></i>${esc(cat)}</span></div><div class="card tint" style="--c:${catColor(cat)}">` + arr.map(x => `<div class="wrow">
+      <label><input type="checkbox" data-lchk="${esc(x.i)}" ${sel.has(x.i) ? 'checked' : ''}><span class="t"><span>${esc(x.name)}</span><small>${esc(qtyTxt(x.qty || 1, x.unit))}${x.price != null ? ` · כ־${fmt(x.price * (x.qty || 1))} ₪` : ''}</small></span></label>
+      ${inList.has(norm(x.name)) ? '<span class="tag">ברשימה</span>' : ''}
+      <button type="button" class="icon x" aria-label="הסרה מהרשימה השמורה" data-lrm="${esc(x.i)}">✕</button></div>`).join('') + `</div>`;
+  }
+  const n = sel.size;
+  if (its.length) html += `<div class="wadd"><button type="button" class="btn pri" data-act="ladd" ${n ? '' : 'disabled'}>${n ? `הוספת ${n} פריטים לרשימת הקניות` : 'סמנו מה להוסיף'}</button></div>`;
+  $('#weekly').innerHTML = html;
+}
+const listItem = it => ({ i: gid('x'), name: it.name, qty: +it.qty || 1, unit: it.unit || 'יח׳', price: it.price ?? null, cat: it.cat || catOf(it.name) });
+function saveListSheet(fromCurrent) {
+  const cur = items().filter(it => rem(it) > 0);
+  const d = new Date(), def = fromCurrent ? `קנייה ${d.getDate()}/${d.getMonth() + 1}` : '';
+  openSheet(`<h2>${fromCurrent ? 'שמירת הרשימה בשם' : 'רשימה שמורה חדשה'}</h2>
+    <p>${fromCurrent ? `${cur.length} הפריטים שברשימה עכשיו יישמרו, ואפשר יהיה להוסיף אותם שוב בלחיצה מהלשונית "רשימות".` : 'למשל: שבת, על האש, אירוח, פסח. אחרי השמירה כותבים למטה מה נכנס אליה.'}</p>
+    <label class="f">שם הרשימה<input id="lN" value="${esc(def)}" maxlength="30" placeholder="למשל: על האש"></label>
+    ${!fromCurrent && cur.length ? `<label class="chk"><input type="checkbox" id="lC"> להתחיל מ־${cur.length} הפריטים שברשימה עכשיו</label>` : ''}
+    <div class="err" id="lE"></div>
+    <div class="btns"><button type="button" class="btn pri wide" id="lS">שמירה</button></div>`, p => {
+    const go = () => {
+      const name = p.querySelector('#lN').value.trim(); if (!name) { p.querySelector('#lE').textContent = 'צריך לתת שם לרשימה'; return; }
+      if (savedLists().some(l => l.name === name)) { p.querySelector('#lE').textContent = 'כבר יש רשימה בשם הזה'; return; }
+      const take = fromCurrent || p.querySelector('#lC')?.checked;
+      const id = gid('l'); put('lists', id, { name, items: take ? cur.slice(0, 200).map(listItem) : [], by: ME.id, at: Date.now() });
+      closeSheet(); curL = id; LS.set('shop.curL', id); lsel.delete(id);
+      if (fromCurrent) toast(`הרשימה "${name}" נשמרה`); setTab('weekly');
+    };
+    p.querySelector('#lS').onclick = go; p.querySelector('#lN').onkeydown = e => { if (e.key === 'Enter') go(); };
+  });
+}
+function addToSaved(raw) {
+  const l = curList(); if (!l) return;
+  const c = classify(raw); if (!c || c.kind !== 'add') { toast('כתבו פריטים, למשל: חלב, 2 לחם, ביצים'); return; }
+  const its = [...(l.items || [])];
+  for (const pt of c.parts) {
+    const k = its.findIndex(x => norm(x.name) === norm(pt.name)), g = guess(pt.name, pt.unit);
+    if (k >= 0) its[k] = { ...its[k], qty: pt.qty ?? its[k].qty, unit: pt.unit || its[k].unit, ...(pt.price != null ? { price: pt.price } : {}) };
+    else { const x = listItem({ name: pt.name, qty: pt.qty ?? 1, unit: g.unit, price: pt.price ?? g.price, cat: g.cat }); its.push(x); lsel.get(l.id)?.add(x.i); remember(x, true); }
+  }
+  patch('lists', l.id, { items: its.slice(0, 200) });
+  toast(c.parts.length === 1 ? `נוסף ל"${l.name}"` : `נוספו ${c.parts.length} פריטים ל"${l.name}"`);
+}
+function renderWeekly(chips = listChips()) {
   const ws = all('weekly').sort((a, b) => a.at - b.at);
   for (const id of [...wsel]) if (!D.weekly[id]) wsel.delete(id);
   if (!ws.length) {
-    $('#weekly').innerHTML = `<div class="empty"><h2>הרשימה השבועית</h2><p>רשימת בסיס של מה שקונים כמעט כל שבוע. כתבו למטה, למשל: "חלב, 2 לחם, ביצים, קוטג'". בכל שבוע מסמנים מה צריך ומוסיפים לרשימה בלחיצה.</p><div class="btns" style="justify-content:center"><button type="button" class="btn pri" data-act="base">להתחיל מרשימת בסיס מוכנה</button></div></div>`;
+    $('#weekly').innerHTML = chips + `<div class="empty"><h2>הרשימה השבועית</h2><p>רשימת בסיס של מה שקונים כמעט כל שבוע. כתבו למטה, למשל: "חלב, 2 לחם, ביצים, קוטג'". בכל שבוע מסמנים מה צריך ומוסיפים לרשימה בלחיצה.</p><div class="btns" style="justify-content:center"><button type="button" class="btn pri" data-act="base">להתחיל מרשימת בסיס מוכנה</button></div></div>`;
     return;
   }
   const inList = new Set(items().filter(it => rem(it) > 0).map(it => norm(it.name)));
-  let html = `<div class="wtools"><button type="button" class="btn" data-act="wall">סימון הכל</button><button type="button" class="btn" data-act="wnone">ניקוי סימון</button><button type="button" class="btn" data-act="base">+ מהרשימה המוכנה</button><span class="muted">${ws.length} פריטים</span></div>`;
+  let html = chips + `<div class="wtools"><button type="button" class="btn" data-act="wall">סימון הכל</button><button type="button" class="btn" data-act="wnone">ניקוי סימון</button><button type="button" class="btn" data-act="base">+ מהרשימה המוכנה</button><span class="muted">${ws.length} פריטים</span></div>`;
   for (const [cat, arr] of groupBy(ws, CATS())) {
     html += `<div class="cat" style="--c:${catColor(cat)}"><span><i class="dot"></i>${esc(cat)}</span></div><div class="card tint" style="--c:${catColor(cat)}">` + arr.map(w => `<div class="wrow">
       <label><input type="checkbox" data-wsel="${esc(w.id)}" ${wsel.has(w.id) ? 'checked' : ''}><span class="t"><span>${esc(w.name)}</span><small>${esc(qtyTxt(w.qty, w.unit))}${w.price != null ? ` · כ־${fmt(w.price * w.qty)} ₪` : ''}</small></span></label>
@@ -1067,15 +1129,20 @@ async function enter(h, isNew) {
 }
 
 /* ---------- events ---------- */
+function setPh() { $('#txt').placeholder = tab !== 'weekly' ? 'כתבו מה צריך: חלב, 2 לחם, ביצים' : curL === 'weekly' || !D.lists?.[curL] ? 'הוספה לרשימה השבועית: חלב, 2 לחם…' : `הוספה ל"${D.lists[curL].name}"…`; }
 function setTab(t) {
   tab = t;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + t));
-  $('#txt').placeholder = t === 'weekly' ? 'הוספה לרשימה השבועית: חלב, 2 לחם…' : 'כתבו מה צריך: חלב, 2 לחם, ביצים';
+  setPh();
   if (t === 'chat') firstChat = true;
   render();
 }
 document.addEventListener('click', e => {
+  const ls = e.target.closest?.('[data-lsel]');
+  if (ls) { curL = ls.dataset.lsel; LS.set('shop.curL', curL); setPh(); renderLists(); return; }
+  const lr = e.target.closest?.('[data-lrm]');
+  if (lr) { const l = curList(); if (l) { const prev = l.items; patch('lists', l.id, { items: (l.items || []).filter(x => x.i !== lr.dataset.lrm) }); toast('הוסר מהרשימה השמורה', { undo: () => patch('lists', l.id, { items: prev }) }); } return; }
   const t = e.target.closest('button,a,[data-act]'); if (!t) return;
   const d = t.dataset;
   if (d.tab) return setTab(d.tab);
@@ -1096,8 +1163,22 @@ document.addEventListener('click', e => {
     case 'products': return productsSheet();
     case 'aikey': return aiKeySheet();
     case 'base': return baseSheet();
-    case 'wall': all('weekly').forEach(w => wsel.add(w.id)); LS.set('shop.wsel', [...wsel]); return renderWeekly();
-    case 'wnone': wsel.clear(); LS.set('shop.wsel', []); return renderWeekly();
+    case 'wall': all('weekly').forEach(w => wsel.add(w.id)); LS.set('shop.wsel', [...wsel]); return renderLists();
+    case 'wnone': wsel.clear(); LS.set('shop.wsel', []); return renderLists();
+    case 'lnew': return saveListSheet(false);
+    case 'lsave': return saveListSheet(true);
+    case 'lren': { const l = curList(); if (!l) return; const n = (prompt('שם חדש לרשימה', l.name) || '').trim().slice(0, 30); if (n && n !== l.name) { patch('lists', l.id, { name: n }); setPh(); } return; }
+    case 'ldel': { const l = curList(); if (!l) return; const { id, ...data } = l; del('lists', id); curL = 'weekly'; LS.set('shop.curL', curL); setPh(); toast(`הרשימה "${l.name}" נמחקה`, { undo: () => { put('lists', id, data); curL = id; LS.set('shop.curL', id); setPh(); } }); return; }
+    case 'lupd': { const l = curList(); if (!l) return; const cur = items().filter(it => rem(it) > 0); if (!cur.length) { toast('רשימת הקניות ריקה כרגע'); return; } const prev = l.items; patch('lists', l.id, { items: cur.slice(0, 200).map(listItem) }); lsel.delete(l.id); toast(`"${l.name}" עודכנה מהרשימה הנוכחית`, { undo: () => patch('lists', l.id, { items: prev }) }); return; }
+    case 'ladd': {
+      const l = curList(); if (!l) return; const sel = lsel.get(l.id) || new Set();
+      const pick = (l.items || []).filter(x => sel.has(x.i)); if (!pick.length) return;
+      const undo = [], chips = addParts(pick.map(x => ({ name: x.name, qty: x.qty, unit: x.unit, cat: x.cat, wprice: x.price ?? null })), undo, { keep: true });
+      const mid = say(`מהרשימה "${l.name}": ` + pick.map(x => x.name).join(', '), chips); undo.push(() => del('msgs', mid));
+      lsel.delete(l.id);
+      toast(`נוספו ${chips.filter(c => c.t === 'new').length} פריטים`, { undo: () => undo.reverse().forEach(f => f()) });
+      return setTab('list');
+    }
     case 'wadd': {
       const sel = all('weekly').filter(w => wsel.has(w.id)); if (!sel.length) return;
       const undo = [], chips = addParts(sel.map(w => ({ name: w.name, qty: w.qty, unit: w.unit, cat: w.cat, wprice: w.price ?? null })), undo, { keep: true });
@@ -1109,6 +1190,8 @@ document.addEventListener('click', e => {
   }
 });
 document.addEventListener('change', e => {
+  const lc = e.target.dataset?.lchk;
+  if (lc) { const s2 = lsel.get(curL); if (!s2) return; e.target.checked ? s2.add(lc) : s2.delete(lc); const b = document.querySelector('[data-act="ladd"]'); if (b) { b.disabled = !s2.size; b.textContent = s2.size ? `הוספת ${s2.size} פריטים לרשימת הקניות` : 'סמנו מה להוסיף'; } return; }
   const w = e.target.dataset?.wsel; if (!w) return;
   e.target.checked ? wsel.add(w) : wsel.delete(w); LS.set('shop.wsel', [...wsel]);
   const b = document.querySelector('[data-act="wadd"]'); if (b) { b.disabled = !wsel.size; b.textContent = wsel.size ? `הוספת ${wsel.size} פריטים לרשימה` : 'סמנו מה צריך השבוע'; }
@@ -1135,7 +1218,7 @@ txt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !
 $('#composer').addEventListener('submit', e => {
   e.preventDefault(); const v = txt.value; if (!v.trim()) return;
   txt.value = ''; grow();
-  if (tab === 'weekly') addWeeklyText(v); else handleText(v);
+  if (tab === 'weekly') { if (curL !== 'weekly' && D.lists[curL]) addToSaved(v); else addWeeklyText(v); } else handleText(v);
   if (tab === 'chat') { firstChat = true; }
 });
 $('#shAdd').addEventListener('submit', e => { e.preventDefault(); hideShSugg(); const i = $('#shIn'), v = i.value; if (!v.trim()) return; i.value = ''; handleText(v); });
