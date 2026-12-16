@@ -349,3 +349,14 @@ header .shopbtn{font-size:calc(15px*min(var(--fs),1.15));padding:0 14px 0 12px;f
 .chips2 button:disabled{background:color-mix(in srgb,var(--brand2) 18%,var(--bg));color:var(--brand2);font-weight:600}
 #panel h3{margin:14px 0 4px;font-size:calc(15px*min(var(--fs),1.15))}
 .mnav .icon{display:grid;place-items:center}.chev{display:grid;place-items:center}.chev svg{width:22px;height:22px}.chev.r{transform:rotate(-90deg)}.chev.l{transform:rotate(90deg)}
+
+/* Google sign-in */
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1f1f1f;border:1px solid #747775;font-weight:600}
+.gbtn svg{width:20px;height:20px;flex:none}
+.btns .gbtn{flex:1}
+.or{text-align:center;margin:14px 0 8px;opacity:.7}
+#onbin .gbtn{width:100%;height:50px;border-radius:25px;margin-top:4px}
+#onbin .muted{color:#ffffffc0;font-size:calc(13.5px*min(var(--fs),1.15));text-align:center}
+#panel .btns{flex-wrap:wrap}
+#panel .btns .btn{white-space:nowrap}
+a.btn{text-decoration:none;color:inherit;display:inline-flex;align-items:center;justify-content:center}

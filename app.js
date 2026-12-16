@@ -1202,7 +1202,8 @@ function settingsSheet() {
     <label class="f">השם שלי<input id="sMe" value="${esc(ME.name)}"></label>
     <div class="btns"><button type="button" class="btn" id="sMeS">שמירת השם</button></div>
     <hr><h2>בני המשפחה</h2><p>${Object.values(D.members).map(m => esc(m.name)).join(', ') || 'רק אתם בינתיים'}</p>
-    <div class="btns"><button type="button" class="btn pri wide" id="sInv">${svg('share')}הזמנת בן/בת משפחה</button><a class="btn" id="sWa" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a></div>
+    <div class="btns"><button type="button" class="btn pri wide" id="sInv">${svg('share')}שליחת הזמנה</button><a class="btn" id="sWa" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a></div>
+    <div id="sG"></div>
     <hr><h2>הוצאות</h2><p>החודש: כ־${fmt(monthSum())} ₪. אפשר לצלם קבלה כדי לעדכן מחירים אמיתיים.</p>
     <div class="btns"><button type="button" class="btn" data-act="spend">הוצאות לפי חודש</button></div>
     <hr><h2>גודל הטקסט</h2><div class="btns fsbtns">${[['', 'רגיל'], ['l', 'גדול'], ['xl', 'גדול מאוד']].map(([v, l]) => `<button type="button" class="btn ${(LS.get('shop.fs', '') === v) ? 'on' : ''}" data-fs="${v}">${l}</button>`).join('')}</div>
@@ -1220,6 +1221,16 @@ function settingsSheet() {
     <p style="margin-top:14px;font-size:13px">המחירים הם הערכה בלבד. המחיר שמוזן ידנית נזכר לפעם הבאה.</p>`, p => {
     p.querySelector('#sMeS').onclick = () => { const n = p.querySelector('#sMe').value.trim(); if (!n) return; ME.name = n; LS.set('shop.me', ME); put('members', ME.id, { name: n, at: Date.now() }); toast('השם נשמר'); };
     p.querySelector('#sInv').onclick = shareInvite;
+    Promise.all([googleOn(), session()]).then(([on, s]) => {
+      const g = p.querySelector('#sG'); if (!g || (!on && !s)) return;
+      if (s) {
+        g.innerHTML = `<hr><h2>חשבון Google</h2><p>מחובר: ${esc(s.user.email || gName(s))}. בטלפון חדש נכנסים עם Google, והרשימה חוזרת.</p><div class="btns"><button type="button" class="btn del" id="sGo">ניתוק החשבון</button></div>`;
+        g.querySelector('#sGo').onclick = async () => { const b = g.querySelector('#sGo'); if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'לנתק? לחצו שוב'; return; } try { await rpcAuth('shop_unlink', { p_hid: H.hid }); } catch {} await authClient()?.auth.signOut().catch(() => {}); LS.del('shop.linked'); closeSheet(); toast('החשבון נותק. הרשימה נשארת בטלפון.'); };
+      } else {
+        g.innerHTML = `<hr><h2>חשבון Google</h2><p>מחברים פעם אחת, ואז בטלפון חדש או אחרי מחיקת האפליקציה נכנסים עם Google והרשימה חוזרת, בלי קישור הזמנה.</p><div class="btns">${gBtn('sGi', 'חיבור עם Google')}</div>`;
+        g.querySelector('#sGi').onclick = () => googleSignIn('link');
+      }
+    });
     p.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { const v = b.dataset.fs; LS.set('shop.fs', v); if (v) document.documentElement.dataset.fs = v; else delete document.documentElement.dataset.fs; p.querySelectorAll('[data-fs]').forEach(x => x.classList.toggle('on', x === b)); });
     const no = p.querySelector('#sNo');
     if (no) no.onclick = async () => {
@@ -1228,9 +1239,75 @@ function settingsSheet() {
       if (r === 'granted') { LS.set('shop.notify', true); no.textContent = 'התראות פועלות. לחצו לכיבוי'; toast('התראות הופעלו'); } else toast('ההתראות חסומות בהגדרות הטלפון');
     };
     p.querySelector('#sClr').onclick = () => { if (p.querySelector('#sClr').dataset.ok) { Object.keys(D.msgs).forEach(id => del('msgs', id)); closeSheet(); toast('הצ\'אט נמחק'); } else { p.querySelector('#sClr').dataset.ok = 1; p.querySelector('#sClr').textContent = 'לחצו שוב לאישור'; } };
-    p.querySelector('#sOut').onclick = () => { if (p.querySelector('#sOut').dataset.ok) { LS.del('shop.h'); location.hash = ''; location.reload(); } else { p.querySelector('#sOut').dataset.ok = 1; p.querySelector('#sOut').textContent = 'בטוח? לחצו שוב'; } };
+    p.querySelector('#sOut').onclick = async () => { if (p.querySelector('#sOut').dataset.ok) { await authClient()?.auth.signOut({ scope: 'local' }).catch(() => {}); LS.del('shop.linked'); LS.del('shop.h'); location.hash = ''; location.reload(); } else { p.querySelector('#sOut').dataset.ok = 1; p.querySelector('#sOut').textContent = 'בטוח? לחצו שוב'; } };
   });
 }
+
+/* ---------- Google account ---------- */
+let AUTH = null, GOOGLE = LS.get('shop.google', null);
+function authClient() {
+  if (!AUTH && window.supabase) AUTH = window.supabase.createClient(API, SB_KEY, { auth: { storageKey: 'shop.auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' } });
+  return AUTH;
+}
+async function googleOn() {
+  if (GOOGLE !== null && LS.get('shop.googleAt', 0) > Date.now() - DAY) return GOOGLE;
+  try { const r = await fetch(`${API}/auth/v1/settings`, { headers: { apikey: SB_KEY } }); const j = await r.json(); GOOGLE = !!j.external?.google; LS.set('shop.google', GOOGLE); LS.set('shop.googleAt', Date.now()); } catch {}
+  return !!GOOGLE;
+}
+async function session() { try { return (await authClient()?.auth.getSession())?.data?.session || null; } catch { return null; } }
+async function rpcAuth(fn, args) {
+  const s = await session(); if (!s) { const e = new Error('not_signed_in'); e.code = '42501'; throw e; }
+  const res = await fetch(`${API}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); const err = new Error(e.message || 'http ' + res.status); err.code = e.code; throw err; }
+  return res.json();
+}
+const gName = s => { const m = s?.user?.user_metadata || {}; return String(m.given_name || m.full_name || m.name || '').trim().split(/\s+/)[0] || ''; };
+function googleSignIn(after) {
+  LS.set('shop.gAfter', after || 'link');
+  authClient()?.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname + (API !== SB_URL ? '?api=' + encodeURIComponent(API) : ''), queryParams: { prompt: 'select_account' } } });
+}
+async function linkGoogle(quiet) {
+  if (!H) return false;
+  try {
+    const s = await session(); if (!s) return false;
+    await rpcAuth('shop_link', { p_hid: H.hid, p_secret: H.secret, p_mid: ME?.id || null, p_name: ME?.name || gName(s) || null });
+    LS.set('shop.linked', H.hid + ':' + s.user.id);
+    if (!quiet) toast('החשבון חובר ✓ מעכשיו אפשר להיכנס עם Google מכל טלפון');
+    return true;
+  } catch (e) { if (!quiet) toast('לא הצלחתי לחבר את החשבון. נסו שוב.'); return false; }
+}
+// after returning from Google (or on every start while signed in)
+async function authReturn() {
+  const back = /[?&]code=/.test(location.search), after = LS.get('shop.gAfter', '');
+  const s = await session();
+  if (back) history.replaceState(null, '', location.pathname);
+  if (!s) { if (back && after) { LS.del('shop.gAfter'); toast('הכניסה עם Google לא הושלמה'); } return; }
+  LS.del('shop.gAfter');
+  if (H && ME?.name) {
+    if (after || LS.get('shop.linked', '') !== H.hid + ':' + s.user.id) await linkGoogle(!after);
+    return;
+  }
+  // not in a family list yet on this phone: look for the lists of this account
+  let mine = [];
+  try { mine = await rpcAuth('shop_mine', {}); } catch {}
+  if (!ME?.name) { ME = { id: ME?.id || gid('u'), name: gName(s) || 'אני' }; LS.set('shop.me', ME); }
+  if (mine.length === 1) return enterLinked(mine[0]);
+  if (mine.length > 1) {
+    $('#onb').hidden = false;
+    $('#onbin').innerHTML = `<img class="logo" src="icons/icon-192.png" alt=""><h2>באיזו רשימה?</h2><p>החשבון מחובר לכמה רשימות.</p>${mine.map((m, i) => `<button type="button" class="btn acc" data-mi="${i}">${esc(m.title ? 'הרשימה של ' + m.title : 'רשימה ' + (i + 1))}</button>`).join('')}`;
+    $('#onbin').querySelectorAll('[data-mi]').forEach(b => b.onclick = () => enterLinked(mine[+b.dataset.mi]));
+    return;
+  }
+  LS.set('shop.gNew', 1); showOnboarding();
+}
+async function enterLinked(m) {
+  if (m.mid && /^[A-Za-z0-9_.:-]{1,64}$/.test(m.mid)) ME = { id: m.mid, name: m.name || ME?.name || 'אני' };
+  LS.set('shop.me', ME);
+  await enter({ hid: m.hid, secret: m.secret }, false);
+  LS.set('shop.linked', '');
+  linkGoogle(true); toast(`שלום ${ME.name}, הרשימה של הבית חזרה`);
+}
+const gBtn = (id, label) => `<button type="button" class="btn gbtn" id="${id}"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.8 6C12.3 13.6 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.8-6C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.4 0-11.7-4.1-13.6-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg>${label}</button>`;
 
 /* ---------- onboarding ---------- */
 function parseJoin(s) { const m = String(s || '').match(/join=([0-9a-f-]{36})\.([0-9a-f]{40,80})/i); return m ? { hid: m[1], secret: m[2] } : null; }
@@ -1240,7 +1317,8 @@ function showOnboarding() {
   if (!ME?.name) {
     box.innerHTML = `<img class="logo" src="icons/icon-192.png" alt=""><h2>הקניות של הבית</h2><p>רשימה אחת לכל המשפחה. כותבים כמו בוואטסאפ, וכולם רואים מיד.</p>
       <label for="oName">איך קוראים לך?</label><input id="oName" autocomplete="given-name" placeholder="השם שיופיע לבני המשפחה"><div class="err" id="oErr"></div>
-      <button type="button" class="btn acc" id="oGo">המשך</button>`;
+      <button type="button" class="btn acc" id="oGo">המשך</button><div id="oG"></div>`;
+    googleOn().then(on => { const g = $('#oG'); if (on && g) { g.innerHTML = `<p class="or">או</p>${gBtn('oGg', 'כניסה עם Google')}<p class="muted">מי שכבר חיבר חשבון Google, ייכנס ישר לרשימה של הבית.</p>`; $('#oGg').onclick = () => googleSignIn('find'); } });
     const go = () => { const n = $('#oName').value.trim(); if (!n) { $('#oErr').textContent = 'צריך שם כדי שידעו מי כתב'; return; } ME = { id: ME?.id || gid('u'), name: n }; LS.set('shop.me', ME); showOnboarding(); };
     $('#oGo').onclick = go; $('#oName').onkeydown = e => { if (e.key === 'Enter') go(); }; $('#oName').focus();
     return;
@@ -1249,7 +1327,9 @@ function showOnboarding() {
   box.innerHTML = `<img class="logo" src="icons/icon-192.png" alt=""><h2>שלום ${esc(ME.name)}</h2><p>אפשר לפתוח רשימה חדשה למשפחה, או להצטרף לרשימה שמישהו כבר פתח.</p>
     <button type="button" class="btn acc" id="oNew">פתיחת רשימה משפחתית חדשה</button>
     <p style="margin:22px 0 8px">קיבלתם קישור הזמנה? הדביקו אותו כאן:</p><input id="oLink" placeholder="קישור ההזמנה" inputmode="url"><div class="err" id="oErr"></div>
-    <button type="button" class="btn ghost" id="oJoin">הצטרפות</button>`;
+    <button type="button" class="btn ghost" id="oJoin">הצטרפות</button><div id="oG"></div>`;
+  if (LS.get('shop.gNew', 0)) { LS.del('shop.gNew'); box.insertAdjacentHTML('afterbegin', `<div class="st">החשבון עוד לא מחובר לרשימה. פתחו רשימה חדשה, או הדביקו קישור הזמנה מבן משפחה, והחשבון יתחבר אליה.</div>`); }
+  else session().then(s => { if (s) return; googleOn().then(on => { const g = $('#oG'); if (on && g) { g.innerHTML = `<p class="or">או</p>${gBtn('oGg', 'כניסה עם Google')}`; $('#oGg').onclick = () => googleSignIn('find'); } }); });
   $('#oNew').onclick = async () => {
     $('#oNew').disabled = true; $('#oErr').textContent = '';
     try { const r = await rpc('shop_create', { p_name: ME.name }); await enter({ hid: r.id, secret: r.secret }, true); }
@@ -1272,6 +1352,7 @@ async function enter(h, isNew) {
   history.replaceState(null, '', location.pathname + location.search);
   put('members', ME.id, { name: ME.name, at: Date.now() });
   $('#onb').hidden = true; start();
+  session().then(s => { if (s) linkGoogle(true); });
   if (isNew) openSheet(`<h2>הרשימה מוכנה</h2><p>עכשיו מזמינים את בני המשפחה. כל מי שפותח את הקישור מצטרף לאותה רשימה.</p>
     <div class="btns"><button type="button" class="btn pri wide" id="iS">${svg('share')}שליחת הזמנה</button></div>
     <div class="btns"><a class="btn wide" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a><button type="button" class="btn" id="iL">אחר כך</button></div>`, p => {
@@ -1417,6 +1498,10 @@ function start() {
 syncBtns();
 if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
 const j = parseJoin(location.hash);
-if (H && ME?.name && !(j && j.hid !== H.hid)) { if (j) history.replaceState(null, '', location.pathname + location.search); loadCache(); start(); }
-else { if (j && H && j.hid !== H.hid) { H = null; } showOnboarding(); }
+const fromGoogle = /[?&]code=/.test(location.search) && !!LS.get('shop.gAfter', '');
+if (H && ME?.name && !(j && j.hid !== H.hid)) { if (j) history.replaceState(null, '', location.pathname + location.search); loadCache(); start(); authReturn(); }
+else if (fromGoogle) { $('#onb').hidden = false; $('#onbin').innerHTML = '<img class="logo" src="icons/icon-192.png" alt=""><h2>מתחברים…</h2>'; authReturn(); }
+else { if (j && H && j.hid !== H.hid) { H = null; } showOnboarding(); session().then(s => { if (s && !H) authReturn(); }); }
+// signing in may finish in a browser tab: pick it up when coming back to the app
+document.addEventListener('visibilitychange', () => { if (!document.hidden && LS.get('shop.gAfter', '')) session().then(s => { if (s) authReturn(); }); });
 })();
