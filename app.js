@@ -96,7 +96,7 @@ function parsePart(p) {
     if (!name.length && t === 'עוד') { more = true; continue; }
     const m = t.match(/^[x×]?(\d+(?:\.\d+)?)[x×]?$/);
     if (m && qty === null) { qty = +m[1]; continue; }
-    if (NUMW[t] !== undefined && qty === null && !name.length) { qty = NUMW[t]; continue; }
+    if (NUMW[t] !== undefined && qty === null && (!name.length || i === w.length - 1 || unitOf(w[i + 1] || ''))) { qty = NUMW[t]; continue; }
     if (t === 'וחצי' && qty !== null) { qty += 0.5; continue; }
     const u = unitOf(t);
     if (u && !unit && (name.length || i < w.length - 1)) { unit = u; if (qty === null) qty = 1; continue; }
@@ -105,6 +105,108 @@ function parsePart(p) {
   return { name: name.join(' ').trim(), qty, unit, price, more };
 }
 const splitParts = t => t.split(/\n|,|،|;|\s+ו(?!חצי)(?=[א-ת])/).map(s => s.trim()).filter(Boolean);
+
+/* ---------- recognising products: word forms, typos, lists without commas ---------- */
+const FIN = { 'ם': 'מ', 'ן': 'נ', 'ץ': 'צ', 'ף': 'פ', 'ך': 'כ' };
+const fin = w => w.replace(/[םןץףך]/g, c => FIN[c]);
+const stemW = w => (w.length >= 4 && /(ות|ים|ימ)$/.test(w)) ? w.slice(0, -2) : (w.length >= 4 && /[הי]$/.test(w)) ? w.slice(0, -1) : (w.length === 3 && /ה$/.test(w)) ? w.slice(0, -1) : w;
+const stemP = t => norm(t).replace(/[^א-תa-z0-9% ]/g, '').split(' ').filter(Boolean).map(w => fin(stemW(w))).join(' ');
+const NEAR = new Set(['כק', 'קכ', 'טת', 'תט', 'סש', 'שס', 'אע', 'עא', 'בו', 'וב', 'חכ', 'כח', 'הא', 'אה', 'יו', 'וי']);
+function wdist(a, b, cap) {
+  const m = a.length, n = b.length; if (Math.abs(m - n) > cap) return 99;
+  let p2 = null, p = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const c = [i]; let lo = i;
+    for (let j = 1; j <= n; j++) {
+      const x = a[i - 1], y = b[j - 1], sub = x === y ? 0 : NEAR.has(x + y) ? 0.5 : 1;
+      let v = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + sub);
+      if (p2 && i > 1 && j > 1 && x === b[j - 2] && a[i - 2] === y) v = Math.min(v, p2[j - 2] + 1);
+      c.push(v); if (v < lo) lo = v;
+    }
+    if (lo > cap) return 99;
+    p2 = p; p = c;
+  }
+  return p[n];
+}
+let LEX = null, LEXN = -1;
+const lexMemo = new Map();
+function lexicon() {
+  const prods = products();
+  if (LEX && LEXN === prods.length) return LEX;
+  const map = new Map(), add = (disp, pri, raw) => { const st = stemP(raw || disp); if (!st) return; const cur = map.get(st); if (!cur || cur.pri < pri) map.set(st, { disp, pri, st }); };
+  for (const [k] of KW) add(null, 1, k);
+  for (const e of CATALOG) add(e.name, 3 - e.rank / 1000);
+  for (const x of prods) add(x.name, 4 + Math.min(+x.uses || 0, 100) / 1000);
+  LEX = { map, list: [...map.values()] }; LEXN = prods.length; lexMemo.clear();
+  return LEX;
+}
+function matchPhrase(t) {
+  const L = lexicon(), st = stemP(t);
+  if (!st || /\d/.test(st)) return null;
+  if (lexMemo.has(st)) return lexMemo.get(st);
+  let best = L.map.get(st) ? { e: L.map.get(st), d: 0 } : null;
+  if (!best) {
+    // every word must be close on its own: "תפוחים אדומים" is not "תפוחי אדמה"
+    const capOf = w => w.length < 3 ? 0 : w.length <= 4 ? 0.5 : w.length <= 6 ? 1 : 1.5, ws = st.split(' ');
+    if (ws.some(capOf)) for (const e of L.list) {
+      const es = e.st.split(' '); if (es.length !== ws.length) continue;
+      let d = 0;
+      for (let k = 0; k < ws.length && d < 99; k++) { const c = capOf(ws[k]), x = ws[k] === es[k] ? 0 : c ? wdist(ws[k], es[k], c) : 99; d = x > c ? 99 : d + x; }
+      if (d < 99 && (!best || d < best.d || (d === best.d && e.pri > best.e.pri))) best = { e, d };
+    }
+  }
+  lexMemo.set(st, best);
+  return best;
+}
+// "חלב תנובה" -> canonical first product + kept modifiers; "עגבניה" -> "עגבניות"; "לחמ" -> "לחם"
+function canonName(name) {
+  const t = name.trim().split(/\s+/);
+  for (let L = Math.min(4, t.length); L >= 1; L--) {
+    const m = matchPhrase(t.slice(0, L).join(' '));
+    if (m) return m.e.disp ? [m.e.disp, ...t.slice(L)].join(' ') : name;
+  }
+  return name;
+}
+const STOPW = new Set(['לי', 'לנו', 'גם', 'וגם', 'של', 'עם', 'מה', 'אני', 'אנחנו', 'היום', 'מחר', 'מהסופר', 'מהשוק', 'בדרך', 'תזכור', 'תזכרי', 'לשכוח', 'אל', 'תשכח', 'תשכחי', 'ועוד', 'וכו', 'הבא', 'הבאה']);
+// "לחם חלב שעועית תפוח אדמה תפוזים" -> five items
+function segmentPart(part) {
+  if (/₪|ש["״]?ח|שקל/.test(part)) return [part];
+  const toks = part.split(/\s+/).filter(Boolean);
+  if (toks.length < 2) return [part];
+  const clean = t => t.replace(/[.!:;?]+$/, '');
+  const isNum = t => /^[x×]?\d+(\.\d+)?[x×]?$/.test(t) || NUMW[t] !== undefined || t === 'עוד';
+  const segs = []; let cur = null;
+  const open = () => { cur = { pre: [], name: [], hit: false }; segs.push(cur); };
+  // "לחם שתיים חלב שלוש" (number after the product, as people say it) vs "2 לחם 3 חלב"
+  const after = !isNum(clean(toks[0])) && toks.some(x => isNum(clean(x)));
+  for (let i = 0; i < toks.length;) {
+    const t = clean(toks[i]);
+    if (after && cur && cur.name.length && (isNum(t) || t === 'וחצי' || (unitOf(t) && cur.done))) { cur.name.push(toks[i]); cur.done = true; i++; continue; }
+    if (isNum(t)) { if (!cur || cur.name.length) open(); cur.pre.push(toks[i]); i++; continue; }
+    if (t === 'וחצי' && cur && !cur.name.length) { cur.pre.push(toks[i]); i++; continue; }
+    if (unitOf(t) && i < toks.length - 1) { if (!cur || cur.name.length) open(); cur.pre.push(toks[i]); i++; continue; }
+    let hit = 0;
+    for (let L = Math.min(4, toks.length - i); L >= 1; L--) {
+      const ph = toks.slice(i, i + L).map(clean);
+      if (ph.some(isNum)) continue;
+      if (matchPhrase(ph.join(' '))) { hit = L; break; }
+    }
+    if (hit) { if (!cur || cur.name.length) open(); cur.done = false; cur.name.push(...toks.slice(i, i + hit)); cur.hit = true; i += hit; continue; }
+    if (FILL.has(t) || STOPW.has(t)) { if (cur && !cur.name.length) cur.pre.push(toks[i]); i++; continue; }
+    if (!cur) open();
+    cur.name.push(toks[i]); i++;
+  }
+  // "חלב 2" : a trailing number belongs to the item before it
+  for (let k = segs.length - 1; k > 0; k--) if (!segs[k].name.length) { segs[k - 1].name.push(...segs[k].pre); segs.splice(k, 1); }
+  const named = segs.filter(x => x.name.length), hits = named.filter(x => x.hit).length;
+  if (named.length === 1 && named[0].hit) return [[...named[0].pre, ...named[0].name].join(' ')];
+  if (named.length < 2 || hits < named.length - 1) return [part];
+  return named.map(x => [...x.pre, ...x.name].join(' '));
+}
+// common shorthand: נ"ט, ש"ז, ג"צ ...
+const ABBR = { 'נט': 'נייר טואלט', 'נס': 'נייר סופג', 'נכ': 'נייר כסף', 'נא': 'נייר אפייה', 'שז': 'שמן זית', 'שמ': 'שמנת מתוקה', 'גצ': 'גבינה צהובה', 'גל': 'גבינה לבנה', 'גב': 'גבינה בולגרית', 'סכ': 'סבון כלים', 'סג': 'סבון גוף', 'סי': 'סבון ידיים', 'מכ': 'מרכך כביסה', 'אכ': 'אבקת כביסה', 'גכ': 'ג׳ל כביסה', 'נר': 'נוזל רצפה', 'תא': 'תפוחי אדמה', 'עש': 'עגבניות שרי', 'פל': 'פירורי לחם', 'חפ': 'חד פעמי', 'חדפ': 'חד פעמי', 'שז': 'שמן זית', 'מש': 'משחת שיניים', 'מבש': 'מברשת שיניים', 'שא': 'שקיות אשפה', 'אא': 'אבקת אפייה', 'סו': 'סוכר וניל', 'נש': 'נרות שבת', 'מנ': 'מים מינרליים', 'חע': 'חזה עוף', 'בט': 'בשר טחון' };
+const expandAbbr = t => t.replace(/(^|[\s,،;])([א-ת]{1,2})["״]([א-ת])(?=$|[\s,،;.!?])/g, (m, a, x, y) => ABBR[x + y] ? a + ABBR[x + y] : (x[0] === 'ו' && ABBR[x.slice(1) + y]) ? a + 'ו' + ABBR[x.slice(1) + y] : m);
+const splitItems = t => splitParts(expandAbbr(t)).flatMap(segmentPart);
 const CHAT_RX = /^(תודה|תודה רבה|סבבה|אוקיי|אוקי|ok|טוב|יופי|מעולה|בסדר|כן|לא|חח+|אמן|בדיוק|נכון|ברור|👍|❤️|🙏|😊)[!. ]*$/i;
 
 function classify(t) {
@@ -118,11 +220,12 @@ function classify(t) {
   }
   if (/[?]/.test(s) || /^אם\s/.test(s)) return { kind: 'chat' };
   let m;
-  if ((m = s.match(/^(קניתי|קנינו|לקחתי|לקחנו|יש כבר|כבר קנו|כבר קניתי)\s+(.+)$/))) return { kind: 'got', names: splitParts(m[2]).map(x => parsePart(x).name).filter(Boolean) };
-  if ((m = s.match(/^(בלי|תוריד|תורידו|תמחק|תמחקו|למחוק|להוריד|לא צריך|לא צריכים|ביטול|תבטל|מחק|הורד)\s+(.+)$/))) return { kind: 'rm', names: splitParts(m[2]).map(x => parsePart(x).name).filter(Boolean) };
-  const parts = splitParts(s).map(parsePart).filter(p => p.name);
+  if ((m = s.match(/^(קניתי|קנינו|לקחתי|לקחנו|יש כבר|כבר קנו|כבר קניתי)\s+(.+)$/))) return { kind: 'got', names: splitItems(m[2]).map(x => canonName(parsePart(x).name)).filter(Boolean) };
+  if ((m = s.match(/^(בלי|תוריד|תורידו|תמחק|תמחקו|למחוק|להוריד|לא צריך|לא צריכים|ביטול|תבטל|מחק|הורד)\s+(.+)$/))) return { kind: 'rm', names: splitItems(m[2]).map(x => canonName(parsePart(x).name)).filter(Boolean) };
+  const parts = splitItems(s).map(parsePart).filter(p => p.name).map(p => ({ ...p, name: canonName(p.name) }));
   if (!parts.length) return { kind: 'chat' };
   if (parts.length === 1 && parts[0].name.split(' ').length > 5 && parts[0].qty === null) return { kind: 'chat' };
+  if (parts.length === 1 && parts[0].qty === null && parts[0].price == null) { const w = parts[0].name.split(' '); if (w.length >= 3 && !w.some((x, i) => matchPhrase(x) || (w[i + 1] && matchPhrase(x + ' ' + w[i + 1])))) return { kind: 'chat' }; }
   return { kind: 'add', parts };
 }
 function makeQuestion(s, forcedItem) {
@@ -251,7 +354,8 @@ function totals() {
 function findItem(name) {
   const n = norm(name); if (!n) return null;
   let hit = null;
-  for (const it of items()) { const m = norm(it.name); if (m === n) return it; if (!hit && n.length > 2 && (m === n + 'ים' || m === n + 'ות' || n === m + 'ים' || n === m + 'ות')) hit = it; }
+  const sn = stemP(name);
+  for (const it of items()) { const m = norm(it.name); if (m === n) return it; if (!hit && n.length > 2 && stemP(it.name) === sn) hit = it; }
   return hit;
 }
 function guess(name, unit) {
@@ -457,7 +561,7 @@ function renderHead() {
 function chipHtml(c) {
   const exists = !!D.items[c.id];
   const lbl = c.t === 'dup' ? `${c.n} · כבר ברשימה` : (c.q != null && (+c.q !== 1 || (c.u && c.u !== 'יח׳')) ? `${c.n} · ${qtyTxt(c.q, c.u)}` : c.n);
-  const cc = D.items[c.id]?.cat; return `<button type="button" class="chip ${c.t}" ${exists ? `data-edit="${esc(c.id)}"` : 'disabled'}>${cc ? `<i class="dot" style="--c:${catColor(cc)}"></i>` : ''}${esc(lbl)}</button>`;
+  const cc = D.items[c.id]?.cat; return `<button type="button" class="chip ${c.t}" ${cc ? `style="--c:${catColor(cc)}"` : ''} ${exists ? `data-edit="${esc(c.id)}"` : 'disabled'}>${cc ? `<i class="dot" style="--c:${catColor(cc)}"></i>` : ''}${esc(lbl)}</button>`;
 }
 function sysText(m) {
   if (m.ev === 'start') { const st = stores().find(s => s.id === m.store); return `${m.by === ME.id ? 'יצאת' : nmOther(m.by) + ' בדרך'} לקנות${st ? ' ב' + st.name : ''}`; }

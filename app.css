@@ -245,3 +245,6 @@ html[data-fs="xl"]{--fs:1.45}
 .steps a{color:var(--brand2);font-weight:600}
 .st{padding:10px 12px;border-radius:10px;background:light-dark(#0000000a,#ffffff12);margin:6px 0 4px;font-weight:600}
 .st.ok{color:var(--brand2)}
+/* soft per-category tint on every product */
+.card.tint>.row,.card.tint>.srow,.card.tint>.wrow{background:light-dark(color-mix(in srgb,var(--c) 8%,#fff),color-mix(in srgb,var(--c) 14%,var(--paper)))}
+.chip[style]{background:light-dark(color-mix(in srgb,var(--c) 14%,#fff),color-mix(in srgb,var(--c) 22%,#000))}
