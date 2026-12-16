@@ -53,6 +53,7 @@
     <section id="v-list" class="view"><div id="list"></div></section>
     <section id="v-weekly" class="view"><div id="weekly"></div></section>
   </main>
+  <div id="sugg" class="sugg" hidden></div>
   <form id="composer" autocomplete="off">
     <textarea id="txt" rows="1" enterkeyhint="send" placeholder="כתבו מה צריך: חלב, 2 לחם, ביצים"></textarea>
     <button id="mic" class="round" type="button" aria-label="הקלטה קולית" hidden><svg class="i"><use href="#i-mic"/></svg></button>
@@ -69,6 +70,7 @@
     </div>
     <div id="shStores" class="stores"></div>
     <div id="shBody" class="shbody"></div>
+    <div id="shSugg" class="sugg" hidden></div>
     <form id="shAdd" class="shadd" autocomplete="off">
       <input id="shIn" placeholder="נזכרתם במשהו? כתבו כאן" enterkeyhint="send">
       <button class="round" type="submit" aria-label="הוספה"><svg class="i"><use href="#i-plus"/></svg></button>
@@ -85,6 +87,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script src="vendor/supabase.js" defer></script>
+<script src="catalog.js" defer></script>
 <script src="app.js" defer></script>
 </body>
 </html>

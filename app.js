@@ -66,8 +66,13 @@ const DEFP = [
   ['מים', 15, 'שישייה'], ['קולה', 10, 'בקבוק'], ['מיץ', 12, 'בקבוק'], ['סודה', 12, 'שישייה'], ['יין', 40, 'בקבוק'], ['בירה', 8, 'בקבוק'],
   ['נייר טואלט', 35, 'חבילה'], ['סבון כלים', 10, 'יח׳'], ['אבקת כביסה', 40, 'יח׳'], ['ג׳ל כביסה', 40, 'יח׳'], ['שמפו', 18, 'יח׳'], ['משחת שיניים', 12, 'יח׳'], ['שקיות זבל', 12, 'חבילה'], ['נייר סופג', 20, 'חבילה'], ['מגבונים', 10, 'חבילה'], ['טיטולים', 60, 'חבילה'], ['פיתות', 9, 'חבילה'], ['לחמניות', 10, 'חבילה'], ['חלה', 12, 'יח׳']
 ].map(([k, p, u]) => [norm(k), p, u]);
+const UCODE = { 'י': 'יח׳', 'ק': 'ק״ג', 'ח': 'חבילה', 'מ': 'מארז', 'ב': 'בקבוק', 'ת': 'תבנית', 'ש': 'שישייה', 'פ': 'פחית', 'ש׳': 'שקית', 'ל': 'ליטר' };
+const CATALOG = Object.entries(window.CATALOG || {}).flatMap(([cat, str]) => str.split(';').filter(Boolean).map((e, i) => { const [name, u, pr] = e.split(':'); return { name, n: norm(name), cat, unit: UCODE[u] || 'יח׳', price: pr ? +pr : null, rank: i }; }));
+const CAT_BY = new Map(CATALOG.map(e => [e.n, e]));
+const KW2 = [...KW, ...CATALOG.map(e => [e.n, e.cat])];
+const DEFP2 = [...CATALOG.filter(e => e.price != null).map(e => [e.n, e.price, e.unit]), ...DEFP];
 const longest = (name, list) => { const n = norm(name); let best = null; for (const e of list) if (n.includes(e[0]) && (!best || e[0].length > best[0].length)) best = e; return best; };
-const catOf = name => catName(longest(name, KW)?.[1] || 'אחר');
+const catOf = name => catName(CAT_BY.get(norm(name))?.cat || longest(name, KW2)?.[1] || 'אחר');
 
 const NUMW = { 'חצי': 0.5, 'אחד': 1, 'אחת': 1, 'שני': 2, 'שתי': 2, 'שניים': 2, 'שתיים': 2, 'זוג': 2, 'שלוש': 3, 'שלושה': 3, 'שלושת': 3, 'ארבע': 4, 'ארבעה': 4, 'חמש': 5, 'חמישה': 5, 'שש': 6, 'שישה': 6, 'שבע': 7, 'שבעה': 7, 'שמונה': 8, 'עשר': 10, 'עשרה': 10, 'תריסר': 12 };
 const UNIT_RX = [
@@ -248,14 +253,18 @@ function findItem(name) {
   return hit;
 }
 function guess(name, unit) {
-  const mem = D.prices[pkey(name)], d = longest(name, DEFP);
+  const mem = D.prices[pkey(name)], ce = CAT_BY.get(norm(name)), d = ce && ce.price != null ? [ce.n, ce.price, ce.unit] : longest(name, DEFP2);
   const u = unit || mem?.unit || d?.[2] || 'יח׳';
   let price = null;
   if (mem && mem.price != null && mem.unit === u) price = mem.price;
   else if (d && d[2] === u) price = d[1];
   return { cat: mem?.cat ? catName(mem.cat) : catOf(name), unit: u, price };
 }
-function remember(it) { const k = pkey(it.name), cur = D.prices[k]; if (it.price == null && !cur && it.cat === catOf(it.name)) return; const v = { name: it.name, price: it.price != null ? r2(+it.price) : (cur?.price ?? null), unit: it.price != null ? it.unit : (cur?.unit ?? it.unit), cat: it.cat }; if (!cur || canon(cur) !== canon(v)) put('prices', k, v); }
+function remember(it, use) {
+  const k = pkey(it.name), cur = D.prices[k];
+  const v = { name: cur?.name || it.name, price: it.price != null ? r2(+it.price) : (cur?.price ?? null), unit: it.price != null ? it.unit : (cur?.unit ?? it.unit), cat: it.cat || cur?.cat || catOf(it.name), uses: (+cur?.uses || 0) + (use ? 1 : 0) };
+  if (!cur || canon(cur) !== canon(v)) put('prices', k, v);
+}
 
 /* ---------- actions ---------- */
 function addParts(parts, undo, opts = {}) {
@@ -279,7 +288,7 @@ function addParts(parts, undo, opts = {}) {
       const g = guess(p.name, p.unit), id = gid('i');
       const it = { name: p.name, qty: p.qty ?? 1, unit: g.unit, uset: !!p.unit, price: p.price ?? p.wprice ?? g.price, cat: p.cat || g.cat, by: ME.id, at: Date.now(), got: 0 };
       put('items', id, it);
-      if (p.price != null) remember(it);
+      remember(it, true);
       undo.push(() => del('items', id));
       chips.push({ id, n: it.name, q: it.qty, u: it.unit, t: 'new' });
     }
@@ -322,7 +331,7 @@ function addWeeklyText(raw) {
     const ex = all('weekly').find(w => norm(w.name) === norm(p.name));
     const g = guess(p.name, p.unit);
     if (ex) patch('weekly', ex.id, { qty: p.qty ?? ex.qty, unit: p.unit || ex.unit, ...(p.price != null ? { price: p.price } : {}) });
-    else put('weekly', gid('w'), { name: p.name, qty: p.qty ?? 1, unit: g.unit, price: p.price ?? g.price, cat: g.cat, at: Date.now() });
+    else { const w = { name: p.name, qty: p.qty ?? 1, unit: g.unit, price: p.price ?? g.price, cat: g.cat, at: Date.now() }; put('weekly', gid('w'), w); remember(w, true); }
   }
   toast(c.parts.length === 1 ? 'נוסף לרשימה השבועית' : `נוספו ${c.parts.length} פריטים לרשימה השבועית`);
 }
@@ -357,6 +366,60 @@ function pop(text, title) {
   if (document.hidden && title && 'Notification' in window && Notification.permission === 'granted' && LS.get('shop.notify', false)) {
     navigator.serviceWorker?.ready.then(r => r.showNotification(title, { body: text, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'shop', renotify: true, lang: 'he', dir: 'rtl' })).catch(() => {});
   }
+}
+
+/* ---------- autocomplete ---------- */
+const SKIPW = new Set([...FILL, 'עוד', 'וחצי', 'קניתי', 'קנינו', 'לקחתי', 'בלי', 'תוריד', 'תורידו', 'למחוק', 'מחק']);
+function products() { return Object.values(D.prices || {}).filter(x => x && x.name); }
+function suggest(q, limit = 8) {
+  const qn = norm(q); if (!qn) return [];
+  const seen = new Set(), out = [];
+  const pool = [...products().map(x => ({ name: x.name, cat: x.cat, base: 3000 + Math.min(+x.uses || 0, 200) * 10 })), ...CATALOG.map(e => ({ name: e.name, cat: e.cat, base: 1000 - e.rank * 5 }))];
+  for (const c of pool) {
+    const n = norm(c.name); if (seen.has(n)) continue; seen.add(n);
+    if (n === qn) continue;
+    let sc = 0;
+    if (n.startsWith(qn)) sc = 20000; else if (n.split(' ').some(w => w.startsWith(qn))) sc = 10000; else continue;
+    out.push({ ...c, sc: sc + c.base - n.length });
+  }
+  return out.sort((a, b) => b.sc - a.sc).slice(0, limit);
+}
+function splitQuery(v) {
+  const cut = Math.max(v.lastIndexOf(','), v.lastIndexOf('\n'), v.lastIndexOf('،'), v.lastIndexOf(';'));
+  const seg = v.slice(cut + 1), toks = seg.split(/(\s+)/);
+  let i = 0, pre = '';
+  while (i < toks.length) {
+    const t = toks[i], tt = t.trim();
+    if (!tt) { pre += t; i++; continue; }
+    if (i === toks.length - 1) break;
+    if (/^[x×]?\d+(\.\d+)?[x×]?$/.test(tt) || NUMW[tt] !== undefined || unitOf(tt) || SKIPW.has(tt)) { pre += t; i++; continue; }
+    break;
+  }
+  return { head: v.slice(0, cut + 1) + pre, q: toks.slice(i).join('') };
+}
+function attachSuggest(input, box, after) {
+  const hide = () => { box.hidden = true; box.innerHTML = ''; };
+  const upd = () => {
+    const v = input.value;
+    if (input.selectionStart !== v.length || !v.trim() || /[?]/.test(v)) return hide();
+    const { q } = splitQuery(v);
+    if (!q.trim()) return hide();
+    const list = suggest(q.trim());
+    if (!list.length) return hide();
+    box.innerHTML = list.map(x => `<button type="button" data-sg="${esc(x.name)}"><i class="dot" style="--c:${catColor(x.cat)}"></i>${esc(x.name)}</button>`).join('');
+    box.hidden = false; box.scrollLeft = 0;
+  };
+  input.addEventListener('input', upd);
+  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) hide(); }, 150));
+  box.addEventListener('pointerdown', e => { if (e.target.closest('[data-sg]')) e.preventDefault(); });
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-sg]'); if (!b) return;
+    const { head } = splitQuery(input.value);
+    input.value = head + b.dataset.sg + ', ';
+    input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+    after?.(); hide();
+  });
+  return hide;
 }
 
 /* ---------- toasts ---------- */
@@ -464,11 +527,11 @@ function renderWeekly() {
   const ws = all('weekly').sort((a, b) => a.at - b.at);
   for (const id of [...wsel]) if (!D.weekly[id]) wsel.delete(id);
   if (!ws.length) {
-    $('#weekly').innerHTML = `<div class="empty"><h2>הרשימה השבועית</h2><p>רשימת בסיס של מה שקונים כמעט כל שבוע. כתבו למטה, למשל: "חלב, 2 לחם, ביצים, קוטג'". בכל שבוע מסמנים מה צריך ומוסיפים לרשימה בלחיצה.</p></div>`;
+    $('#weekly').innerHTML = `<div class="empty"><h2>הרשימה השבועית</h2><p>רשימת בסיס של מה שקונים כמעט כל שבוע. כתבו למטה, למשל: "חלב, 2 לחם, ביצים, קוטג'". בכל שבוע מסמנים מה צריך ומוסיפים לרשימה בלחיצה.</p><div class="btns" style="justify-content:center"><button type="button" class="btn pri" data-act="base">להתחיל מרשימת בסיס מוכנה</button></div></div>`;
     return;
   }
   const inList = new Set(items().filter(it => rem(it) > 0).map(it => norm(it.name)));
-  let html = `<div class="wtools"><button type="button" class="btn" data-act="wall">סימון הכל</button><button type="button" class="btn" data-act="wnone">ניקוי סימון</button><span class="muted">${ws.length} פריטים בבסיס</span></div>`;
+  let html = `<div class="wtools"><button type="button" class="btn" data-act="wall">סימון הכל</button><button type="button" class="btn" data-act="wnone">ניקוי סימון</button><button type="button" class="btn" data-act="base">+ מהרשימה המוכנה</button><span class="muted">${ws.length} פריטים</span></div>`;
   for (const [cat, arr] of groupBy(ws, CATS())) {
     html += `<div class="cat" style="--c:${catColor(cat)}"><span><i class="dot"></i>${esc(cat)}</span></div><div class="card tint" style="--c:${catColor(cat)}">` + arr.map(w => `<div class="wrow">
       <label><input type="checkbox" data-wsel="${esc(w.id)}" ${wsel.has(w.id) ? 'checked' : ''}><span class="t"><span>${esc(w.name)}</span><small>${esc(qtyTxt(w.qty, w.unit))}${w.price != null ? ` · כ־${fmt(w.price * w.qty)} ₪` : ''}</small></span></label>
@@ -677,6 +740,51 @@ function catsSheet() {
     };
   });
 }
+function productsSheet() {
+  let q = '';
+  const draw = p => {
+    const qn = norm(q);
+    const list = products().filter(x => !qn || norm(x.name).includes(qn)).sort((a, b) => (+b.uses || 0) - (+a.uses || 0) || a.name.localeCompare(b.name, 'he'));
+    p.querySelector('.plist').innerHTML = list.slice(0, 300).map(x => `<button type="button" class="prow" data-prod="${esc(pkey(x.name))}"><i class="dot" style="--c:${catColor(x.cat)}"></i><span><b>${esc(x.name)}</b><small>${esc(catName(x.cat))}${x.price != null ? ` · כ־${fmt(x.price)} ₪ ל${esc(x.unit || 'יח׳')}` : ''}</small></span></button>`).join('') || '<p>אין מוצרים שמורים עדיין.</p>';
+  };
+  openSheet(`<h2>המוצרים שלנו</h2><p>כל מוצר שנכתב נשמר כאן עם הקטגוריה, היחידה והמחיר, ומופיע בהשלמה האוטומטית. לחיצה על מוצר לעריכה.</p>
+    <input class="psearch" id="pQ" placeholder="חיפוש מוצר"><div class="plist"></div>`, p => {
+    draw(p);
+    p.querySelector('#pQ').oninput = e => { q = e.target.value; draw(p); };
+    p.querySelector('.plist').onclick = e => { const b = e.target.closest('[data-prod]'); if (b) productSheet(b.dataset.prod); };
+  });
+}
+function productSheet(k) {
+  const x = D.prices[k]; if (!x) return;
+  openSheet(`<h2>${esc(x.name)}</h2><p>נוסף ${+x.uses || 0} פעמים לרשימה</p>
+    <div class="grid2"><label class="f">קטגוריה<select id="eC">${catOpts(x.cat)}</select></label><label class="f">יחידה<select id="eU">${unitOpts(x.unit || 'יח׳')}</select></label></div>
+    <label class="f">מחיר משוער ליחידה (₪)<input id="eP" inputmode="decimal" value="${x.price != null ? esc(x.price) : ''}" placeholder="לא ידוע"></label>
+    <div class="btns"><button type="button" class="btn pri wide" id="eS">שמירה</button><button type="button" class="btn" id="eB">חזרה</button><button type="button" class="btn del" id="eD">מחיקה</button></div>`, p => {
+    bindCatSelect(p);
+    p.querySelector('#eB').onclick = productsSheet;
+    p.querySelector('#eS').onclick = () => {
+      const cat = p.querySelector('#eC').value, unit = p.querySelector('#eU').value, price = num(p.querySelector('#eP').value);
+      put('prices', k, { ...x, cat, unit, price });
+      if (cat !== x.cat) for (const col of ['items', 'weekly']) for (const d of all(col)) if (norm(d.name) === norm(x.name) && d.cat !== cat) patch(col, d.id, { cat });
+      toast('המוצר נשמר'); productsSheet();
+    };
+    p.querySelector('#eD').onclick = () => { del('prices', k); toast('המוצר נמחק מהמוצרים השמורים'); productsSheet(); };
+  });
+}
+const BASE_SUGG = ['חלב', 'ביצים', 'לחם', 'לחמניות', 'פיתות', 'קוטג׳', 'גבינה לבנה', 'גבינה צהובה', 'יוגורט', 'שמנת חמוצה', 'חמאה', 'עגבניות', 'מלפפונים', 'בצל', 'תפוחי אדמה', 'גזר', 'פלפל אדום', 'חסה', 'בננות', 'תפוחים', 'אבוקדו', 'לימונים', 'חזה עוף', 'בשר טחון', 'טונה', 'פסטה', 'אורז', 'קורנפלקס', 'במבה', 'מים', 'נייר טואלט', 'נייר סופג', 'סבון כלים', 'שקיות זבל'];
+function baseSheet() {
+  const have = new Set(all('weekly').map(w => norm(w.name)));
+  const rows = BASE_SUGG.map(n => CAT_BY.get(norm(n)) || { name: n, cat: catOf(n) });
+  openSheet(`<h2>רשימת בסיס מוצעת</h2><p>מה שרוב המשפחות קונות כמעט כל שבוע. מורידים סימון ממה שלא מתאים, ואחר כך אפשר לשנות כמויות.</p>
+    <div class="card blist">${rows.map((e, i) => { const h = have.has(norm(e.name)); return `<label class="brow"><input type="checkbox" data-b="${i}" ${h ? 'disabled' : 'checked'}><i class="dot" style="--c:${catColor(e.cat)}"></i><span>${esc(e.name)}</span>${h ? '<small>כבר בשבועי</small>' : ''}</label>`; }).join('')}</div>
+    <div class="btns"><button type="button" class="btn pri wide" id="bA">הוספה לרשימה השבועית</button></div>`, p => {
+    p.querySelector('#bA').onclick = () => {
+      let n = 0;
+      p.querySelectorAll('[data-b]:checked:not(:disabled)').forEach(c => { const e = rows[+c.dataset.b], g = guess(e.name); const w = { name: e.name, qty: 1, unit: g.unit, price: g.price, cat: g.cat, at: Date.now() + n }; put('weekly', gid('w'), w); remember(w, true); n++; });
+      closeSheet(); setTab('weekly'); toast(`נוספו ${n} פריטים לרשימה השבועית`);
+    };
+  });
+}
 function confirmFinish() {
   const got = items().filter(it => (+it.got || 0) > 0), left = items().filter(it => rem(it) > 0).length;
   const total = got.reduce((s, it) => s + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
@@ -698,6 +806,8 @@ function settingsSheet() {
     <div class="btns"><button type="button" class="btn" id="sMeS">שמירת השם</button></div>
     <hr><h2>בני המשפחה</h2><p>${Object.values(D.members).map(m => esc(m.name)).join(', ') || 'רק אתם בינתיים'}</p>
     <div class="btns"><button type="button" class="btn pri wide" id="sInv">${svg('share')}הזמנת בן/בת משפחה</button><a class="btn" id="sWa" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a></div>
+    <hr><h2>מוצרים</h2><p>${products().length} מוצרים שמורים. כל מוצר חדש שכותבים נשמר לבד.</p>
+    <div class="btns"><button type="button" class="btn" data-act="products">המוצרים שלנו</button></div>
     <hr><h2>קטגוריות</h2><p class="catdots">${catList().map(x => `<span><i class="dot" style="--c:${x.c}"></i>${esc(x.n)}</span>`).join('')}</p>
     <div class="btns"><button type="button" class="btn" data-act="cats">עריכת קטגוריות וצבעים</button></div>
     <hr><h2>חנויות</h2><p>לכל חנות סדר מחלקות משלה, כדי שבמצב קנייה הרשימה תהיה בסדר של המעברים.</p>
@@ -793,6 +903,8 @@ document.addEventListener('click', e => {
     case 'order': return orderSheet(d.id);
     case 'add-store': return addStoreSheet();
     case 'cats': return catsSheet();
+    case 'products': return productsSheet();
+    case 'base': return baseSheet();
     case 'wall': all('weekly').forEach(w => wsel.add(w.id)); LS.set('shop.wsel', [...wsel]); return renderWeekly();
     case 'wnone': wsel.clear(); LS.set('shop.wsel', []); return renderWeekly();
     case 'wadd': {
@@ -823,6 +935,8 @@ const txt = $('#txt');
 function grow() { txt.style.height = 'auto'; txt.style.height = Math.min(140, txt.scrollHeight) + 'px'; syncBtns(); }
 function syncBtns() { const empty = !txt.value.trim(); $('#mic').hidden = !SR || !empty; $('#send').hidden = !!SR && empty; }
 txt.addEventListener('input', grow);
+const hideSugg = attachSuggest(txt, $('#sugg'), () => grow());
+const hideShSugg = attachSuggest($('#shIn'), $('#shSugg'));
 txt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); } });
 $('#composer').addEventListener('submit', e => {
   e.preventDefault(); const v = txt.value; if (!v.trim()) return;
@@ -830,7 +944,7 @@ $('#composer').addEventListener('submit', e => {
   if (tab === 'weekly') addWeeklyText(v); else handleText(v);
   if (tab === 'chat') { firstChat = true; }
 });
-$('#shAdd').addEventListener('submit', e => { e.preventDefault(); const i = $('#shIn'), v = i.value; if (!v.trim()) return; i.value = ''; handleText(v); });
+$('#shAdd').addEventListener('submit', e => { e.preventDefault(); hideShSugg(); const i = $('#shIn'), v = i.value; if (!v.trim()) return; i.value = ''; handleText(v); });
 
 /* voice */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;

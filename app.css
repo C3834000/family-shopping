@@ -205,3 +205,21 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .pal button.on{box-shadow:0 0 0 3px var(--brand2)}
 .cadd{display:flex;gap:8px}
 .cadd input{flex:1;min-height:46px;border-radius:10px;border:1px solid light-dark(#0002,#fff3);background:var(--paper);padding:0 10px;font:inherit;color:inherit}
+
+/* autocomplete */
+.sugg{display:flex;gap:6px;overflow-x:auto;padding:6px 10px 2px;scrollbar-width:none;flex:none}
+.sugg::-webkit-scrollbar{display:none}
+.sugg button{flex:none;display:inline-flex;align-items:center;min-height:38px;padding:0 14px;border-radius:999px;background:var(--paper);box-shadow:0 1px 0 light-dark(#0000001f,#00000070);font:inherit;font-size:15px;color:inherit;white-space:nowrap}
+.sugg button .dot{width:8px;height:8px;margin-inline-end:6px}
+/* products & base list */
+.psearch{width:100%;min-height:46px;border-radius:10px;border:1px solid light-dark(#0002,#fff3);background:var(--paper);padding:0 12px;font:inherit;color:inherit;margin:6px 0 10px}
+.plist{display:flex;flex-direction:column;max-height:55vh;overflow-y:auto}
+.prow{display:flex;align-items:center;gap:4px;text-align:start;padding:10px 4px;border-bottom:1px solid light-dark(#0000000f,#ffffff12);font:inherit;color:inherit}
+.prow span{display:flex;flex-direction:column}
+.prow small{color:var(--mut);font-size:13px}
+.blist{max-height:52vh;overflow-y:auto;margin:8px 0}
+.brow{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid light-dark(#0000000f,#ffffff12)}
+.brow input{width:22px;height:22px;accent-color:var(--brand2);margin-inline-end:6px}
+.brow small{margin-inline-start:auto;color:var(--mut)}
+body:has(#sugg:not([hidden])) #toasts{bottom:calc(134px + env(safe-area-inset-bottom))}
+body:has(#shSugg:not([hidden])) #shop:not([hidden])~#toasts{bottom:calc(200px + env(safe-area-inset-bottom))}
