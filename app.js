@@ -5,6 +5,7 @@ const SB_URL = 'https://zxgzfjnnallvajtossga.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp4Z3pmam5uYWxsdmFqdG9zc2dhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTI1Mjg4MTksImV4cCI6MjA2ODEwNDgxOX0.H34d7gUXFBO5qqz0ZExS4AsNQW7172Qv8nnCGPRBsPY';
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const API = (LOCAL && new URLSearchParams(location.search).get('api')) || SB_URL;
+try { const f = JSON.parse(localStorage.getItem('shop.fs') || '""'); if (f) document.documentElement.dataset.fs = f; } catch {}
 const REALTIME = API === SB_URL;
 
 /* ---------- helpers ---------- */
@@ -109,6 +110,7 @@ const CHAT_RX = /^(תודה|תודה רבה|סבבה|אוקיי|אוקי|ok|טו
 function classify(t) {
   const s = t.trim();
   if (!s) return null;
+  if (s.startsWith('📷')) return classify(s.slice(2));
   if (CHAT_RX.test(s)) return { kind: 'chat' };
   if (/\?\s*$/.test(s) && /\sאו\s/.test(s)) {
     const q = makeQuestion(s);
@@ -785,6 +787,55 @@ function baseSheet() {
     };
   });
 }
+/* ---------- photo of a list ---------- */
+function shrinkImage(file, max = 1600) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      res(c.toDataURL('image/jpeg', 0.85).split(',')[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('image')); };
+    img.src = url;
+  });
+}
+const SCAN_ERR = { no_key: 'קריאת פתקים עוד לא הופעלה. צריך להגדיר מפתח Claude ב־Supabase.', bad_key: 'מפתח ה־Claude שהוגדר לא תקין.', no_credit: 'נגמר הקרדיט בחשבון Claude API.', busy: 'השרת עמוס. נסו שוב בעוד דקה.', too_big: 'התמונה גדולה מדי.', refused: 'לא הצלחתי לקרוא את התמונה הזו.', bad_household: 'הקישור לרשימה לא תקף.' };
+async function scanPhoto(file) {
+  if (!file || !H) return;
+  openSheet(`<h2>קורא את הפתק…</h2><p>זה לוקח כמה שניות.</p><div class="spin" aria-hidden="true"></div>`);
+  let r;
+  try {
+    const image = await shrinkImage(file);
+    const res = await fetch(`${API}/functions/v1/scan-list`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ hid: H.hid, secret: H.secret, image, mime: 'image/jpeg' }) });
+    r = await res.json().catch(() => ({ error: 'failed' }));
+    if (!res.ok && !r.error) r.error = 'failed';
+  } catch { r = { error: navigator.onLine ? 'failed' : 'offline' }; }
+  if ($('#sheet').hidden) return;
+  if (r.error) { openSheet(`<h2>לא הצלחתי לקרוא</h2><p>${esc(SCAN_ERR[r.error] || (r.error === 'offline' ? 'אין חיבור לאינטרנט.' : 'משהו השתבש. נסו שוב, אולי עם תמונה ברורה יותר.'))}</p><div class="btns"><button type="button" class="btn" id="xC">סגירה</button></div>`, p => { p.querySelector('#xC').onclick = closeSheet; }); return; }
+  const items = (r.items || []).map(x => ({ name: String(x.name || '').trim(), qty: x.qty > 0 ? +x.qty : null, unit: UNITS.includes(x.unit) ? x.unit : null, note: String(x.note || '').trim() })).filter(x => x.name);
+  if (!items.length) { openSheet(`<h2>לא מצאתי פריטים</h2><p>נסו לצלם שוב, קרוב יותר ובאור טוב.</p><div class="btns"><button type="button" class="btn" id="xC">סגירה</button></div>`, p => { p.querySelector('#xC').onclick = closeSheet; }); return; }
+  openSheet(`<h2>מצאתי ${items.length} פריטים</h2><p>בדקו, תקנו מה שצריך, והוסיפו לרשימה.</p>
+    <div class="card blist">${items.map((x, i) => `<div class="srow2"><input type="checkbox" data-k="${i}" checked aria-label="להוסיף"><input class="sq" data-q="${i}" inputmode="decimal" value="${x.qty ?? ''}" placeholder="1" aria-label="כמות"><input class="sn2" data-n="${i}" value="${esc(x.name)}" aria-label="שם"><small>${esc([x.unit && x.unit !== 'יח׳' ? x.unit : '', x.note].filter(Boolean).join(' · '))}</small></div>`).join('')}</div>
+    ${(r.unreadable || []).length ? `<p class="muted">לא הצלחתי לקרוא: ${esc(r.unreadable.join(' · '))}</p>` : ''}
+    <div class="btns"><button type="button" class="btn pri wide" id="xA">הוספה לרשימה</button><button type="button" class="btn" id="xC">ביטול</button></div>`, p => {
+    p.querySelector('#xC').onclick = closeSheet;
+    p.querySelector('#xA').onclick = () => {
+      const parts = [], picks = [];
+      items.forEach((x, i) => {
+        if (!p.querySelector(`[data-k="${i}"]`).checked) return;
+        const name = p.querySelector(`[data-n="${i}"]`).value.trim(); if (!name) return;
+        const q = num(p.querySelector(`[data-q="${i}"]`).value);
+        if (x.note) picks.push([name, x.note]);
+        parts.push(`${q && q !== 1 ? q + ' ' : ''}${x.unit && x.unit !== 'יח׳' ? x.unit + ' ' : ''}${name.replace(/[,،;\n]/g, ' ')}`);
+      });
+      closeSheet(); setTab('chat');
+      if (parts.length) handleText('📷 ' + parts.join(', '));
+      picks.forEach(([n, note]) => { const it = findItem(n); if (it && !it.pick) patch('items', it.id, { pick: note }); });
+    };
+  });
+}
 function confirmFinish() {
   const got = items().filter(it => (+it.got || 0) > 0), left = items().filter(it => rem(it) > 0).length;
   const total = got.reduce((s, it) => s + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
@@ -806,6 +857,7 @@ function settingsSheet() {
     <div class="btns"><button type="button" class="btn" id="sMeS">שמירת השם</button></div>
     <hr><h2>בני המשפחה</h2><p>${Object.values(D.members).map(m => esc(m.name)).join(', ') || 'רק אתם בינתיים'}</p>
     <div class="btns"><button type="button" class="btn pri wide" id="sInv">${svg('share')}הזמנת בן/בת משפחה</button><a class="btn" id="sWa" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a></div>
+    <hr><h2>גודל הטקסט</h2><div class="btns fsbtns">${[['', 'רגיל'], ['l', 'גדול'], ['xl', 'גדול מאוד']].map(([v, l]) => `<button type="button" class="btn ${(LS.get('shop.fs', '') === v) ? 'on' : ''}" data-fs="${v}">${l}</button>`).join('')}</div>
     <hr><h2>מוצרים</h2><p>${products().length} מוצרים שמורים. כל מוצר חדש שכותבים נשמר לבד.</p>
     <div class="btns"><button type="button" class="btn" data-act="products">המוצרים שלנו</button></div>
     <hr><h2>קטגוריות</h2><p class="catdots">${catList().map(x => `<span><i class="dot" style="--c:${x.c}"></i>${esc(x.n)}</span>`).join('')}</p>
@@ -818,6 +870,7 @@ function settingsSheet() {
     <p style="margin-top:14px;font-size:13px">המחירים הם הערכה בלבד. המחיר שמוזן ידנית נזכר לפעם הבאה.</p>`, p => {
     p.querySelector('#sMeS').onclick = () => { const n = p.querySelector('#sMe').value.trim(); if (!n) return; ME.name = n; LS.set('shop.me', ME); put('members', ME.id, { name: n, at: Date.now() }); toast('השם נשמר'); };
     p.querySelector('#sInv').onclick = shareInvite;
+    p.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { const v = b.dataset.fs; LS.set('shop.fs', v); if (v) document.documentElement.dataset.fs = v; else delete document.documentElement.dataset.fs; p.querySelectorAll('[data-fs]').forEach(x => x.classList.toggle('on', x === b)); });
     const no = p.querySelector('#sNo');
     if (no) no.onclick = async () => {
       if (LS.get('shop.notify', false) && Notification.permission === 'granted') { LS.set('shop.notify', false); no.textContent = 'הפעלת התראות'; return; }
@@ -933,8 +986,11 @@ window.addEventListener('popstate', () => { if (!$('#sheet').hidden) { closeShee
 
 const txt = $('#txt');
 function grow() { txt.style.height = 'auto'; txt.style.height = Math.min(140, txt.scrollHeight) + 'px'; syncBtns(); }
-function syncBtns() { const empty = !txt.value.trim(); $('#mic').hidden = !SR || !empty; $('#send').hidden = !!SR && empty; }
+function syncBtns() { const empty = !txt.value.trim(); $('#cam').hidden = !empty; $('#mic').hidden = !SR || !empty; $('#send').hidden = !!SR && empty; }
 txt.addEventListener('input', grow);
+const camIn = document.createElement('input'); camIn.type = 'file'; camIn.accept = 'image/*'; camIn.hidden = true; document.body.append(camIn);
+camIn.onchange = () => { const f = camIn.files?.[0]; camIn.value = ''; if (f) scanPhoto(f); };
+$('#cam').onclick = () => camIn.click();
 const hideSugg = attachSuggest(txt, $('#sugg'), () => grow());
 const hideShSugg = attachSuggest($('#shIn'), $('#shSugg'));
 txt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); } });

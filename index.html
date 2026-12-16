@@ -20,6 +20,7 @@
     <symbol id="i-cart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.4 11.2a1.5 1.5 0 0 0 1.5 1.2h8.7a1.5 1.5 0 0 0 1.5-1.1L21 8H6.2"/><circle cx="9.5" cy="20" r="1.3"/><circle cx="17.5" cy="20" r="1.3"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M18 7h2M4 17h4M13 17h7"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="10.5" cy="17" r="2.3"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path fill="currentColor" d="M3.4 12 20.6 3.6c.5-.2 1 .3.8.8L18.3 12l3.1 7.6c.2.5-.3 1-.8.8L3.4 12Z"/><path d="M18.3 12H9" stroke="var(--brand2)" stroke-width="1.6"/></symbol>
+    <symbol id="i-cam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></symbol>
     <symbol id="i-dots" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5.5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="18.5" r="1.8"/></symbol>
@@ -56,6 +57,7 @@
   <div id="sugg" class="sugg" hidden></div>
   <form id="composer" autocomplete="off">
     <textarea id="txt" rows="1" enterkeyhint="send" placeholder="כתבו מה צריך: חלב, 2 לחם, ביצים"></textarea>
+    <button id="cam" class="round ghost" type="button" aria-label="צילום פתק"><svg class="i"><use href="#i-cam"/></svg></button>
     <button id="mic" class="round" type="button" aria-label="הקלטה קולית" hidden><svg class="i"><use href="#i-mic"/></svg></button>
     <button id="send" class="round" type="submit" aria-label="שליחה"><svg class="i"><use href="#i-send"/></svg></button>
   </form>
