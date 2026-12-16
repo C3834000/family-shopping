@@ -1,0 +1,802 @@
+'use strict';
+(() => {
+/* ---------- config ---------- */
+const SB_URL = 'https://zxgzfjnnallvajtossga.supabase.co';
+const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp4Z3pmam5uYWxsdmFqdG9zc2dhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTI1Mjg4MTksImV4cCI6MjA2ODEwNDgxOX0.H34d7gUXFBO5qqz0ZExS4AsNQW7172Qv8nnCGPRBsPY';
+const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const API = (LOCAL && new URLSearchParams(location.search).get('api')) || SB_URL;
+const REALTIME = API === SB_URL;
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} }
+};
+const gid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const r2 = n => Math.round(n * 100) / 100;
+const fmt = n => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString('he-IL');
+const canon = v => v && typeof v === 'object' ? (Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}') : JSON.stringify(v);
+const svg = (id, cls = 'i') => `<svg class="${cls}"><use href="#i-${id}"/></svg>`;
+const norm = s => String(s || '').replace(/["'״׳`]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const hash = s => { let h = 2166136261; for (const ch of s) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+const pkey = name => 'p' + hash(norm(name));
+const time = t => new Date(t).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); };
+function dayLabel(t) {
+  const d = new Date(t), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+  if (dayKey(t) === dayKey(now)) return 'היום';
+  if (dayKey(t) === dayKey(y)) return 'אתמול';
+  return d.toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'numeric' });
+}
+
+/* ---------- grocery knowledge ---------- */
+const CATS = ['ירקות ופירות', 'מוצרי חלב וביצים', 'לחם ומאפים', 'בשר, עוף ודגים', 'קפואים', 'יבשים ושימורים', 'חטיפים ומתוקים', 'שתייה', 'ניקיון', 'טואלטיקה ותינוקות', 'אחר'];
+const UNITS = ['יח׳', 'ק״ג', 'גרם', 'ליטר', 'חבילה', 'מארז', 'תבנית', 'שישייה', 'בקבוק', 'פחית', 'שקית', 'קרטון'];
+const KWS = {
+  'ירקות ופירות': 'עגבני,מלפפון,מלפפונים,בצל,שום,תפוחי אדמה,תפוח אדמה,תפוחים,תפוח,בננ,גזר,חסה,פלפל,אבוקדו,לימון,תפוז,ענבים,אבטיח,מלון,קישוא,חציל,כרוב,פטרוזיליה,כוסברה,שמיר,נענע,תות,אגס,קלמנטינ,בטטה,פטריות,סלק,צנונית,ירקות,פירות,אפרסק,שזיפ,מנגו,קיווי,דלעת,ברוקולי,כרובית,סלרי,ג׳ינג׳ר,גינגר,רימון,אננס,פומלה,אשכולית,נקטרינ',
+  'מוצרי חלב וביצים': 'חלב,גבינה,גבינת,קוטג,יוגורט,מעדן,שמנת,חמאה,ביצים,ביצה,לבנה,בולגרית,צהובה,מוצרלה,פודינג,מילקי,דנונה,גיל,אשל,פרומז,ריקוטה,מסקרפונה,חלב סויה,חלב שקדים',
+  'לחם ומאפים': 'לחם,לחמני,פיתות,פיתה,חלה,חלות,באגט,טורטיי,קרואסון,מאפה,עוגיות מלוחות,פרנה,לאפה',
+  'בשר, עוף ודגים': 'עוף,חזה,שוקיים,כרעיים,כנפיים,בשר,טחון,שניצל,סלמון,דג,דגים,נקניק,פסטרמה,המבורגר,כבד,סטייק,הודו,קבב,אנטריקוט,פרגית,אמנון,דניס,שווארמה',
+  'קפואים': 'גלידה,קפוא,קפואה,קפואים,אפונה,בורקס,ג׳חנון,גחנון,מלאווח,מלוואח,פיצה,ארטיק,פירה קפוא',
+  'יבשים ושימורים': 'אורז,פסטה,ספגטי,קמח,סוכר,מלח,שמן,קפה,תה,טונה,שימורים,רסק,קטשופ,מיונז,חומוס,טחינה,דבש,ריבה,ממרח,קורנפלקס,דגני,פתיתים,קוסקוס,עדשים,שעועית,פירורי לחם,תבלין,פפריקה,כמון,אבקת אפייה,שמרים,שוקו,נס קפה,זיתים,מלפפון חמוץ,חמוצים,שקדים,אגוזים,גרנולה,חומץ,רוטב,מרק,פירה,נודלס,קרקר',
+  'חטיפים ומתוקים': 'במבה,ביסלי,חטיף,שוקולד,עוגיות,עוגה,ופל,וופל,סוכריות,מסטיק,צ׳יפס,ציפס,פופקורן,גרעינים,קרמבו,תפוצ׳יפס,דובונים,מרשמלו,פסק זמן,קליק,כיף כף',
+  'שתייה': 'מים,סודה,קולה,מיץ,בירה,יין,תירוש,ספרייט,פאנטה,שוופס,פריגת,נביעות,משקה,ענבים לבנים,קפה קר,תה קר,מי עדן',
+  'ניקיון': 'סבון כלים,נוזל כלים,אקונומיקה,כביסה,מרכך כביסה,ספוג,ספוגים,נייר סופג,שקיות זבל,שקית זבל,מטליות,נייר אלומיניום,ניילון נצמד,טבליות,מסיר שומנים,נוזל רצפה,מגבונים לניקוי,נייר כסף,שקיות אוכל',
+  'טואלטיקה ותינוקות': 'נייר טואלט,שמפו,מרכך שיער,משחת שיניים,מברשת שיניים,דאודורנט,סבון גוף,סבון ידיים,סבון,טיטולים,חיתולים,מגבונים,קרם,תחבושות,גילוח,צמר גפן,ממחטות,טישו,פלסטרים,תרופה,אקמול'
+};
+const KW = Object.entries(KWS).flatMap(([cat, s]) => s.split(',').map(k => [norm(k), cat]));
+// rough Israeli supermarket estimates, shekels per unit
+const DEFP = [
+  ['חלב', 7, 'יח׳'], ['לחם', 9, 'יח׳'], ['ביצים', 14, 'תבנית'], ['קוטג', 6, 'יח׳'], ['גבינה לבנה', 6, 'יח׳'], ['גבינה צהובה', 14, 'חבילה'], ['יוגורט', 4, 'יח׳'], ['שמנת', 5, 'יח׳'], ['חמאה', 9, 'יח׳'], ['לבנה', 6, 'יח׳'],
+  ['עגבניות', 7, 'ק״ג'], ['עגבניות שרי', 9, 'מארז'], ['מלפפונים', 6, 'ק״ג'], ['בצל', 5, 'ק״ג'], ['תפוחי אדמה', 5, 'ק״ג'], ['תפוחים', 10, 'ק״ג'], ['בננות', 9, 'ק״ג'], ['גזר', 5, 'ק״ג'], ['אבוקדו', 15, 'ק״ג'], ['לימונים', 8, 'ק״ג'], ['פלפל', 10, 'ק״ג'], ['חסה', 6, 'יח׳'], ['שום', 5, 'יח׳'], ['פטרוזיליה', 4, 'יח׳'], ['בטטה', 8, 'ק״ג'], ['תפוזים', 7, 'ק״ג'],
+  ['עוף', 30, 'ק״ג'], ['חזה עוף', 42, 'ק״ג'], ['בשר טחון', 55, 'ק״ג'], ['שניצל', 45, 'ק״ג'], ['פרגית', 45, 'ק״ג'], ['סלמון', 90, 'ק״ג'], ['נקניקיות', 14, 'חבילה'],
+  ['טונה', 6, 'יח׳'], ['אורז', 10, 'יח׳'], ['פסטה', 6, 'חבילה'], ['קמח', 6, 'יח׳'], ['סוכר', 6, 'יח׳'], ['שמן', 14, 'בקבוק'], ['שמן זית', 35, 'בקבוק'], ['קפה', 25, 'יח׳'], ['תה', 12, 'חבילה'], ['חומוס', 8, 'יח׳'], ['טחינה', 12, 'יח׳'], ['קטשופ', 9, 'יח׳'], ['מיונז', 10, 'יח׳'], ['קורנפלקס', 15, 'יח׳'], ['פתיתים', 6, 'חבילה'], ['ריבה', 12, 'יח׳'],
+  ['במבה', 5, 'יח׳'], ['ביסלי', 5, 'יח׳'], ['שוקולד', 7, 'יח׳'], ['עוגיות', 10, 'חבילה'], ['גלידה', 20, 'יח׳'],
+  ['מים', 15, 'שישייה'], ['קולה', 10, 'בקבוק'], ['מיץ', 12, 'בקבוק'], ['סודה', 12, 'שישייה'], ['יין', 40, 'בקבוק'], ['בירה', 8, 'בקבוק'],
+  ['נייר טואלט', 35, 'חבילה'], ['סבון כלים', 10, 'יח׳'], ['אבקת כביסה', 40, 'יח׳'], ['ג׳ל כביסה', 40, 'יח׳'], ['שמפו', 18, 'יח׳'], ['משחת שיניים', 12, 'יח׳'], ['שקיות זבל', 12, 'חבילה'], ['נייר סופג', 20, 'חבילה'], ['מגבונים', 10, 'חבילה'], ['טיטולים', 60, 'חבילה'], ['פיתות', 9, 'חבילה'], ['לחמניות', 10, 'חבילה'], ['חלה', 12, 'יח׳']
+].map(([k, p, u]) => [norm(k), p, u]);
+const longest = (name, list) => { const n = norm(name); let best = null; for (const e of list) if (n.includes(e[0]) && (!best || e[0].length > best[0].length)) best = e; return best; };
+const catOf = name => longest(name, KW)?.[1] || 'אחר';
+
+const NUMW = { 'חצי': 0.5, 'אחד': 1, 'אחת': 1, 'שני': 2, 'שתי': 2, 'שניים': 2, 'שתיים': 2, 'זוג': 2, 'שלוש': 3, 'שלושה': 3, 'שלושת': 3, 'ארבע': 4, 'ארבעה': 4, 'חמש': 5, 'חמישה': 5, 'שש': 6, 'שישה': 6, 'שבע': 7, 'שבעה': 7, 'שמונה': 8, 'עשר': 10, 'עשרה': 10, 'תריסר': 12 };
+const UNIT_RX = [
+  [/^(ק"ג|קג|ק״ג|קילו|קילוגרם|קילוגרמים|קילו־)$/, 'ק״ג'], [/^(גרם|גר'?|גר׳)$/, 'גרם'], [/^(ליטר|ליטרים)$/, 'ליטר'],
+  [/^(חבילה|חבילות|חבילת|חב'?)$/, 'חבילה'], [/^(מארז|מארזים|מארזי)$/, 'מארז'], [/^(תבנית|תבניות|תבנית־)$/, 'תבנית'],
+  [/^(שישייה|שישיית|שישיות|שישיה|שישית)$/, 'שישייה'], [/^(בקבוק|בקבוקים|בקבוקי)$/, 'בקבוק'], [/^(פחית|פחיות|פחיות)$/, 'פחית'],
+  [/^(שקית|שקיות|שקיית)$/, 'שקית'], [/^(קרטון|קרטונים|קרטוני)$/, 'קרטון'], [/^(יחידה|יחידות|יח'?|יח׳)$/, 'יח׳']
+];
+const unitOf = t => { for (const [rx, u] of UNIT_RX) if (rx.test(t)) return u; return null; };
+const FILL = new Set(['צריך', 'צריכים', 'צריכה', 'תקנו', 'תקנה', 'תקני', 'לקנות', 'תביא', 'תביאי', 'תביאו', 'להביא', 'גם', 'בבקשה', 'קנו', 'נגמר', 'נגמרה', 'נגמרו', 'חסר', 'חסרה', 'חסרים', 'אין', 'את', 'לנו', 'קצת', 'תוסיף', 'תוסיפו', 'להוסיף', 'הוסף', 'תכניס', 'לרשימה', 'ברשימה']);
+
+function parsePart(p) {
+  let price = null, more = false, qty = null, unit = null;
+  p = p.replace(/₪\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:₪|ש["״]?ח|שקלים|שקל)/, (m, a, b) => { price = +(a || b); return ' '; });
+  const w = p.split(/\s+/).filter(Boolean), name = [];
+  for (let i = 0; i < w.length; i++) {
+    const t = w[i].replace(/[.,!:;?]+$/, '');
+    if (!t) continue;
+    if (!name.length && FILL.has(t)) continue;
+    if (!name.length && t === 'עוד') { more = true; continue; }
+    const m = t.match(/^[x×]?(\d+(?:\.\d+)?)[x×]?$/);
+    if (m && qty === null) { qty = +m[1]; continue; }
+    if (NUMW[t] !== undefined && qty === null && !name.length) { qty = NUMW[t]; continue; }
+    if (t === 'וחצי' && qty !== null) { qty += 0.5; continue; }
+    const u = unitOf(t);
+    if (u && !unit && (name.length || i < w.length - 1)) { unit = u; if (qty === null) qty = 1; continue; }
+    name.push(t);
+  }
+  return { name: name.join(' ').trim(), qty, unit, price, more };
+}
+const splitParts = t => t.split(/\n|,|،|;|\s+ו(?!חצי)(?=[א-ת])/).map(s => s.trim()).filter(Boolean);
+const CHAT_RX = /^(תודה|תודה רבה|סבבה|אוקיי|אוקי|ok|טוב|יופי|מעולה|בסדר|כן|לא|חח+|אמן|בדיוק|נכון|ברור|👍|❤️|🙏|😊)[!. ]*$/i;
+
+function classify(t) {
+  const s = t.trim();
+  if (!s) return null;
+  if (CHAT_RX.test(s)) return { kind: 'chat' };
+  if (/\?\s*$/.test(s) && /\sאו\s/.test(s)) {
+    const q = makeQuestion(s);
+    if (q.opts.length >= 2) return { kind: 'q', ...q };
+  }
+  if (/[?]/.test(s) || /^אם\s/.test(s)) return { kind: 'chat' };
+  let m;
+  if ((m = s.match(/^(קניתי|קנינו|לקחתי|לקחנו|יש כבר|כבר קנו|כבר קניתי)\s+(.+)$/))) return { kind: 'got', names: splitParts(m[2]).map(x => parsePart(x).name).filter(Boolean) };
+  if ((m = s.match(/^(בלי|תוריד|תורידו|תמחק|תמחקו|למחוק|להוריד|לא צריך|לא צריכים|ביטול|תבטל|מחק|הורד)\s+(.+)$/))) return { kind: 'rm', names: splitParts(m[2]).map(x => parsePart(x).name).filter(Boolean) };
+  const parts = splitParts(s).map(parsePart).filter(p => p.name);
+  if (!parts.length) return { kind: 'chat' };
+  if (parts.length === 1 && parts[0].name.split(' ').length > 5 && parts[0].qty === null) return { kind: 'chat' };
+  return { kind: 'add', parts };
+}
+function makeQuestion(s, forcedItem) {
+  const body = s.replace(/\?+\s*$/, '');
+  let item = forcedItem || null;
+  if (!item) for (const it of items()) if (it.name.length > 1 && norm(body).includes(norm(it.name)) && (!item || it.name.length > item.name.length)) item = it;
+  const segs = body.split(/\s+או\s+/);
+  const strip = x => { let w = x.split(/\s+/).filter(Boolean); while (w.length > 1 && /^(לקנות|לקחת|תקנה|תקני|תקנו|קונים|לוקחים|את|של|מה|איזה|איזו|אז|ה)$/.test(w[0])) w.shift(); return w.join(' '); };
+  const opts = segs.map((x, i) => { let o = x; if (item && i === 0) { const k = o.indexOf(item.name); if (k >= 0) o = (o.slice(0, k) + ' ' + o.slice(k + item.name.length)); } return strip(o.trim()); }).filter(Boolean).slice(0, 4);
+  return { opts, itemId: item?.id || null };
+}
+
+/* ---------- state + sync ---------- */
+const COLS = ['items', 'msgs', 'weekly', 'prices', 'meta', 'trips', 'members'];
+let H = LS.get('shop.h', null);           // {hid, secret}
+let ME = LS.get('shop.me', null);         // {id, name}
+let D = {}, SEQ = 0, OUT = [], loaded = false;
+const loadTime = Date.now();
+
+function loadCache() {
+  const c = H ? LS.get('shop.cache.' + H.hid, null) : null;
+  D = c?.d || {}; COLS.forEach(k => { if (!D[k] || typeof D[k] !== 'object') D[k] = {}; });
+  SEQ = c?.seq || 0; OUT = H ? LS.get('shop.out.' + H.hid, []) : [];
+}
+let saveT;
+function saveCache() { clearTimeout(saveT); saveT = setTimeout(() => H && LS.set('shop.cache.' + H.hid, { d: D, seq: SEQ }), 250); }
+async function rpc(fn, args) {
+  const res = await fetch(`${API}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+  if (!res.ok) { const e = await res.json().catch(() => ({})); const err = new Error(e.message || 'http ' + res.status); err.code = e.code; err.status = res.status; throw err; }
+  return res.json();
+}
+const all = c => Object.entries(D[c]).map(([id, v]) => ({ ...v, id }));
+const items = () => all('items');
+function put(c, i, data) { D[c][i] = data; queue({ op: 'put', c, i, d: data }); }
+function patch(c, i, p) { if (!D[c][i]) return; D[c][i] = { ...D[c][i], ...p }; queue({ op: 'patch', c, i, d: p }); }
+function del(c, i) { if (!D[c][i]) return; delete D[c][i]; queue({ op: 'del', c, i }); }
+function queue(o) { OUT.push(o); LS.set('shop.out.' + H.hid, OUT); saveCache(); renderSoon(); flushSoon(); }
+let flushing = false, flushT;
+const flushSoon = () => { clearTimeout(flushT); flushT = setTimeout(flush, 30); };
+async function flush() {
+  if (flushing || !H || !OUT.length) return;
+  flushing = true; let sent = 0;
+  try {
+    while (OUT.length) {
+      const o = OUT[0];
+      try {
+        if (o.op === 'del') await rpc('shop_del', { p_hid: H.hid, p_secret: H.secret, p_col: o.c, p_id: o.i });
+        else await rpc('shop_put', { p_hid: H.hid, p_secret: H.secret, p_col: o.c, p_id: o.i, p_data: o.d, p_merge: o.op === 'patch' });
+      } catch (e) {
+        if (e.code === '28000') { lostHousehold(); return; }
+        if (e.status && e.status >= 400 && e.status < 500) { console.warn('dropped write', o, e); if (e.code === '54000') toast('הרשימה מלאה מדי. מחקו פריטים או היסטוריה.'); }
+        else throw e;
+      }
+      OUT.shift(); LS.set('shop.out.' + H.hid, OUT); sent++;
+    }
+    setNet(true);
+  } catch (e) { setNet(false); setTimeout(flush, 6000); }
+  finally { flushing = false; if (sent) { notifyPeers(); pullSoon(400); } }
+}
+let pulling = false, pullAgain = false, pullT;
+const pullSoon = (ms = 150) => { clearTimeout(pullT); pullT = setTimeout(pull, ms); };
+async function pull() {
+  if (!H) return;
+  if (pulling) { pullAgain = true; return; }
+  pulling = true;
+  try {
+    const res = await rpc('shop_pull', { p_hid: H.hid, p_secret: H.secret, p_since: SEQ });
+    const ch = [];
+    for (const x of res.docs || []) {
+      if (!D[x.c]) continue;
+      const old = D[x.c][x.i];
+      if (x.x) { if (old) { delete D[x.c][x.i]; ch.push({ c: x.c, i: x.i, old, nw: null }); } }
+      else if (!old || canon(old) !== canon(x.d)) { D[x.c][x.i] = x.d; ch.push({ c: x.c, i: x.i, old, nw: x.d }); }
+    }
+    for (const o of OUT) { // keep my unsent changes on top
+      if (o.op === 'put') D[o.c][o.i] = o.d;
+      else if (o.op === 'patch' && D[o.c][o.i]) D[o.c][o.i] = { ...D[o.c][o.i], ...o.d };
+      else if (o.op === 'del') delete D[o.c][o.i];
+    }
+    SEQ = res.seq || SEQ; saveCache(); setNet(true);
+    const first = !loaded; loaded = true;
+    if (ch.length) onRemote(ch, first);
+    if (ch.length || first) render();
+  } catch (e) {
+    if (e.code === '28000') lostHousehold(); else setNet(false);
+  } finally { pulling = false; if (pullAgain) { pullAgain = false; pullSoon(50); } }
+}
+let rtChan = null;
+function connectRealtime() {
+  if (!REALTIME || !H || rtChan || !window.supabase) return;
+  try {
+    const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    rtChan = sb.channel('shop-' + H.hid, { config: { broadcast: { self: false } } });
+    rtChan.on('broadcast', { event: 'chg' }, () => pullSoon(100)).subscribe(st => { if (st === 'SUBSCRIBED') pullSoon(50); });
+  } catch (e) { console.warn('realtime off', e); }
+}
+function notifyPeers() { try { rtChan?.send({ type: 'broadcast', event: 'chg', payload: { t: Date.now() } }); } catch {} }
+function setNet(ok) { $('#net').hidden = ok; }
+function lostHousehold() {
+  toast('הקישור לרשימה כבר לא תקף. צריך להצטרף מחדש.');
+  LS.del('shop.h'); H = null; showOnboarding();
+}
+
+/* ---------- names ---------- */
+const nm = id => id === ME?.id ? 'אני' : (D.members[id]?.name || 'מישהו מהבית');
+const nmOther = id => D.members[id]?.name || 'מישהו מהבית';
+const colorOf = id => 'c' + (parseInt(hash(String(id)), 36) % 5);
+
+/* ---------- derived ---------- */
+const rem = it => Math.max(0, r2((+it.qty || 0) - (+it.got || 0)));
+const qtyTxt = (q, u) => `${r2(q)} ${u || 'יח׳'}`;
+const stores = () => D.meta.stores?.list || [];
+const trip = () => D.meta.trip || null;
+function curStoreId() { const t = trip(); return (t && t.active && t.store != null) ? t.store : LS.get('shop.store', ''); }
+function orderFor(storeId) { const s = stores().find(x => x.id === storeId); const o = (s?.order || []).filter(c => CATS.includes(c)); return [...o, ...CATS.filter(c => !o.includes(c))]; }
+function totals() {
+  let est = 0, cart = 0, noPrice = 0, need = 0;
+  for (const it of items()) {
+    const p = it.price;
+    if (p == null) { if (rem(it) > 0) noPrice++; }
+    else { est += p * (+it.qty || 0); cart += p * Math.min(+it.got || 0, +it.qty || 0); }
+    if (rem(it) > 0) need++;
+  }
+  return { est, cart, noPrice, need, left: est - cart };
+}
+function findItem(name) {
+  const n = norm(name); if (!n) return null;
+  let hit = null;
+  for (const it of items()) { const m = norm(it.name); if (m === n) return it; if (!hit && n.length > 2 && (m === n + 'ים' || m === n + 'ות' || n === m + 'ים' || n === m + 'ות')) hit = it; }
+  return hit;
+}
+function guess(name, unit) {
+  const mem = D.prices[pkey(name)], d = longest(name, DEFP);
+  const u = unit || mem?.unit || d?.[2] || 'יח׳';
+  let price = null;
+  if (mem && mem.price != null && mem.unit === u) price = mem.price;
+  else if (d && d[2] === u) price = d[1];
+  return { cat: mem?.cat || catOf(name), unit: u, price };
+}
+function remember(it) { if (it.price == null) return; const k = pkey(it.name), cur = D.prices[k], v = { name: it.name, price: r2(+it.price), unit: it.unit, cat: it.cat }; if (!cur || canon(cur) !== canon(v)) put('prices', k, v); }
+
+/* ---------- actions ---------- */
+function addParts(parts, undo, opts = {}) {
+  const chips = [];
+  for (const p of parts) {
+    const ex = findItem(p.name);
+    if (ex) {
+      const prev = { qty: ex.qty, unit: ex.unit, price: ex.price ?? null, got: ex.got || 0 }, pt = {};
+      if (rem(ex) <= 0) pt.qty = r2((+ex.got || 0) + (p.qty ?? 1));
+      else if (p.more) pt.qty = r2(+ex.qty + (p.qty ?? 1));
+      else if (p.qty != null && p.qty !== +ex.qty && !opts.keep) pt.qty = p.qty;
+      if (p.unit && p.unit !== ex.unit) { pt.unit = p.unit; pt.uset = true; }
+      if (p.price != null) pt.price = p.price;
+      if (Object.keys(pt).length) {
+        patch('items', ex.id, pt);
+        if (pt.price != null) remember({ ...ex, ...pt });
+        undo.push(() => patch('items', ex.id, prev));
+        chips.push({ id: ex.id, n: ex.name, q: pt.qty ?? ex.qty, u: pt.unit || ex.unit, t: 'upd' });
+      } else chips.push({ id: ex.id, n: ex.name, q: ex.qty, u: ex.unit, t: 'dup' });
+    } else {
+      const g = guess(p.name, p.unit), id = gid('i');
+      const it = { name: p.name, qty: p.qty ?? 1, unit: g.unit, uset: !!p.unit, price: p.price ?? p.wprice ?? g.price, cat: p.cat || g.cat, by: ME.id, at: Date.now(), got: 0 };
+      put('items', id, it);
+      if (p.price != null) remember(it);
+      undo.push(() => del('items', id));
+      chips.push({ id, n: it.name, q: it.qty, u: it.unit, t: 'new' });
+    }
+  }
+  return chips;
+}
+function gotNames(names, undo) {
+  const chips = [];
+  for (const n of names) { const it = findItem(n); if (!it) continue; const prev = it.got || 0; patch('items', it.id, { got: +it.qty }); undo.push(() => patch('items', it.id, { got: prev })); chips.push({ id: it.id, n: it.name, q: it.qty, u: it.unit, t: 'got' }); }
+  return chips;
+}
+function rmNames(names, undo) {
+  const chips = [];
+  for (const n of names) { const it = findItem(n); if (!it) continue; const { id, ...data } = it; del('items', id); undo.push(() => put('items', id, data)); chips.push({ id, n: it.name, q: it.qty, u: it.unit, t: 'rm' }); }
+  return chips;
+}
+function say(text, chips = [], extra = {}) { const id = gid('m'); put('msgs', id, { kind: 'm', text, by: ME.id, at: Date.now(), chips, ...extra }); return id; }
+function sys(ev, data = {}) { put('msgs', gid('m'), { kind: 'sys', ev, by: ME.id, at: Date.now(), ...data }); }
+function ask(text, opts, itemId) { put('msgs', gid('m'), { kind: 'q', text, opts, itemId: itemId || null, by: ME.id, at: Date.now(), ans: null, ansBy: null }); }
+
+function handleText(raw) {
+  const t = raw.trim(); if (!t) return;
+  const c = classify(t); if (!c) return;
+  if (c.kind === 'q') { ask(t, c.opts, c.itemId); return; }
+  const undo = []; let chips = [];
+  if (c.kind === 'add') chips = addParts(c.parts, undo);
+  else if (c.kind === 'got') chips = gotNames(c.names, undo);
+  else if (c.kind === 'rm') chips = rmNames(c.names, undo);
+  const mid = say(t, chips);
+  undo.push(() => del('msgs', mid));
+  const n = chips.filter(x => x.t !== 'dup').length;
+  if (n) {
+    const verb = c.kind === 'add' ? (n === 1 ? 'נוסף פריט' : `נוספו ${n} פריטים`) : c.kind === 'got' ? 'סומן כנקנה' : 'הוסר מהרשימה';
+    toast(verb, { undo: () => undo.reverse().forEach(f => f()) });
+  } else if (c.kind === 'add' && chips.length) toast('זה כבר ברשימה');
+}
+function addWeeklyText(raw) {
+  const c = classify(raw); if (!c || c.kind !== 'add') { toast('כתבו פריטים, למשל: חלב, 2 לחם, ביצים'); return; }
+  for (const p of c.parts) {
+    const ex = all('weekly').find(w => norm(w.name) === norm(p.name));
+    const g = guess(p.name, p.unit);
+    if (ex) patch('weekly', ex.id, { qty: p.qty ?? ex.qty, unit: p.unit || ex.unit, ...(p.price != null ? { price: p.price } : {}) });
+    else put('weekly', gid('w'), { name: p.name, qty: p.qty ?? 1, unit: g.unit, price: p.price ?? g.price, cat: g.cat, at: Date.now() });
+  }
+  toast(c.parts.length === 1 ? 'נוסף לרשימה השבועית' : `נוספו ${c.parts.length} פריטים לרשימה השבועית`);
+}
+function answer(mid, i) {
+  const m = D.msgs[mid]; if (!m || m.ans) return;
+  const opt = m.opts?.[i]; if (opt == null) return;
+  patch('msgs', mid, { ans: opt, ansBy: ME.id, ansAt: Date.now() });
+  if (m.itemId && D.items[m.itemId]) patch('items', m.itemId, { pick: opt });
+}
+
+/* ---------- remote events → pop-ups ---------- */
+const fresh = new Map();
+function onRemote(changes, first) {
+  if (first) return;
+  for (const { c, i, old, nw } of changes) {
+    if (!nw) continue;
+    if (c === 'items' && !old && nw.by !== ME.id && nw.at > loadTime - 5000) {
+      fresh.set(i, Date.now()); setTimeout(() => { fresh.delete(i); render(); }, 12000);
+      const shopping = !$('#shop').hidden;
+      pop(`נוסף לרשימה: ${nw.name} (${nmOther(nw.by)})`, shopping ? 'נוסף פריט לקנייה' : 'נוסף פריט לרשימה');
+    }
+    if (c === 'msgs' && nw.by !== ME.id && !old && nw.at > loadTime - 5000) {
+      if (nw.kind === 'q') pop(`שאלה מ${nmOther(nw.by)}: ${nw.text}`, 'שאלה');
+      else if (nw.kind === 'sys') { const s = sysText(nw); if (s) pop(s); }
+      else if (!(nw.chips || []).some(x => x.t === 'new')) pop(`${nmOther(nw.by)}: ${nw.text}`, 'הודעה');
+    }
+    if (c === 'msgs' && old && !old.ans && nw.ans && nw.ansBy !== ME.id) pop(`תשובה מ${nmOther(nw.ansBy)}: ${nw.ans}`, 'תשובה לשאלה');
+  }
+}
+function pop(text, title) {
+  toast(text, { ms: 5000 });
+  if (document.hidden && title && 'Notification' in window && Notification.permission === 'granted' && LS.get('shop.notify', false)) {
+    navigator.serviceWorker?.ready.then(r => r.showNotification(title, { body: text, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'shop', renotify: true, lang: 'he', dir: 'rtl' })).catch(() => {});
+  }
+}
+
+/* ---------- toasts ---------- */
+function toast(text, o = {}) {
+  const el = document.createElement('div'); el.className = 'toast';
+  const s = document.createElement('span'); s.textContent = text; el.append(s);
+  if (o.undo) { const b = document.createElement('button'); b.type = 'button'; b.textContent = 'ביטול'; b.onclick = () => { o.undo(); el.remove(); }; el.append(b); }
+  $('#toasts').append(el);
+  while ($('#toasts').children.length > 3) $('#toasts').firstChild.remove();
+  setTimeout(() => el.remove(), o.ms || (o.undo ? 6000 : 3500));
+}
+
+/* ---------- rendering ---------- */
+let tab = 'chat', rT;
+const renderSoon = () => { cancelAnimationFrame(rT); rT = requestAnimationFrame(render); };
+function render() {
+  if (!H || !ME) return;
+  renderHead(); if (tab === 'chat') renderChat(); if (tab === 'list') renderList(); if (tab === 'weekly') renderWeekly();
+  if (!$('#shop').hidden) renderShop();
+}
+function renderHead() {
+  const t = totals();
+  $('#sub').textContent = !loaded && !items().length ? 'טוען…' : t.need ? `${t.need} פריטים · כ־${fmt(t.left)} ₪` : 'הרשימה ריקה';
+  const c = $('#cnt'); c.hidden = !t.need; c.textContent = t.need;
+  const tr = trip(), live = $('#live');
+  if (tr?.active && $('#shop').hidden) {
+    const st = stores().find(s => s.id === tr.store);
+    live.innerHTML = `<span>${esc(tr.by === ME.id ? 'הקנייה שלך פתוחה' : nmOther(tr.by) + ' בקנייה עכשיו')}${st ? ' · ' + esc(st.name) : ''}</span><button type="button" data-act="open-shop">${tr.by === ME.id ? 'חזרה לקנייה' : 'פתיחה'}</button>`;
+    live.hidden = false;
+  } else live.hidden = true;
+  $('#goShop span').textContent = tr?.active ? 'לקנייה' : 'קנייה';
+}
+function chipHtml(c) {
+  const exists = !!D.items[c.id];
+  const lbl = c.t === 'dup' ? `${c.n} · כבר ברשימה` : (c.q != null && (+c.q !== 1 || (c.u && c.u !== 'יח׳')) ? `${c.n} · ${qtyTxt(c.q, c.u)}` : c.n);
+  return `<button type="button" class="chip ${c.t}" ${exists ? `data-edit="${esc(c.id)}"` : 'disabled'}>${esc(lbl)}</button>`;
+}
+function sysText(m) {
+  if (m.ev === 'start') { const st = stores().find(s => s.id === m.store); return `${m.by === ME.id ? 'יצאת' : nmOther(m.by) + ' בדרך'} לקנות${st ? ' ב' + st.name : ''}`; }
+  if (m.ev === 'end') return `הקנייה הסתיימה: ${m.count} פריטים, כ־${fmt(m.total || 0)} ₪`;
+  if (m.ev === 'weekly') return `${m.count} פריטים נוספו מהרשימה השבועית · ${nm(m.by)}`;
+  return '';
+}
+function msgHtml(m) {
+  const mine = m.by === ME.id;
+  if (m.kind === 'sys') return `<div class="sys">${esc(sysText(m))}</div>`;
+  const who = mine ? '' : `<div class="who ${colorOf(m.by)}">${esc(nmOther(m.by))}</div>`;
+  if (m.kind === 'q') {
+    const body = m.ans
+      ? `<div class="ans">נבחר: <b>${esc(m.ans)}</b> · ${esc(nm(m.ansBy))}</div>`
+      : `<div class="opts">${(m.opts || []).map((o, i) => `<button type="button" data-ans="${esc(m.id)}" data-i="${i}">${esc(o)}</button>`).join('')}</div>`;
+    return `<div class="b q ${mine ? 'me' : ''}">${who}<div class="qt">שאלה</div><p>${esc(m.text)}</p>${body}<time>${time(m.at)}</time></div>`;
+  }
+  const chips = (m.chips || []).length ? `<div class="chips">${m.chips.map(chipHtml).join('')}</div>` : '';
+  const tick = mine && (m.chips || []).length ? svg('ticks') : '';
+  return `<div class="b ${mine ? 'me' : ''}">${who}<p>${esc(m.text)}</p>${chips}<time>${time(m.at)}${tick}</time></div>`;
+}
+let firstChat = true;
+function renderChat() {
+  const v = $('#v-chat'), box = $('#msgs');
+  const near = v.scrollHeight - v.scrollTop - v.clientHeight < 120;
+  const ms = all('msgs').sort((a, b) => a.at - b.at).slice(-250);
+  if (!ms.length) {
+    box.innerHTML = `<div class="empty"><h2>כותבים כאן, כמו בוואטסאפ</h2><p>כל הודעה הופכת לפריטים ברשימה המשותפת. נסו:</p><div class="ex">
+      <button type="button" data-ex="חלב, 2 לחם, ביצים">חלב, 2 לחם, ביצים</button>
+      <button type="button" data-ex="קילו עגבניות ומלפפונים">קילו עגבניות ומלפפונים</button>
+      <button type="button" data-ex="שמן זית 35 ש&quot;ח">שמן זית 35 ש"ח</button></div></div>`;
+    return;
+  }
+  let html = '', lastDay = '';
+  for (const m of ms) { const k = dayKey(m.at); if (k !== lastDay) { html += `<div class="day">${esc(dayLabel(m.at))}</div>`; lastDay = k; } html += msgHtml(m); }
+  box.innerHTML = html;
+  if (near || firstChat) { v.scrollTop = v.scrollHeight; firstChat = false; }
+}
+function rowHtml(it) {
+  const r = rem(it), step = it.unit === 'ק״ג' ? 0.5 : 1;
+  const meta = [it.pick, nm(it.by)].filter(Boolean).join(' · ');
+  return `<div class="row">
+    <button type="button" class="nm" data-edit="${esc(it.id)}"><b>${esc(it.name)}</b><small>${esc(meta)}</small></button>
+    <div class="qty"><button type="button" aria-label="הפחתה" data-dq="${esc(it.id)}" data-d="${-step}">${svg('minus')}</button><span>${esc(qtyTxt(r, it.unit))}</span><button type="button" aria-label="הוספה" data-dq="${esc(it.id)}" data-d="${step}">${svg('plus')}</button></div>
+    <button type="button" class="pr" data-edit="${esc(it.id)}">${it.price != null ? 'כ־' + fmt(it.price * r) + ' ₪' : '<span class="muted">מחיר?</span>'}</button></div>`;
+}
+let doneOpen = false;
+function groupBy(list, order) {
+  const g = new Map(order.map(c => [c, []]));
+  for (const it of list) (g.get(CATS.includes(it.cat) ? it.cat : 'אחר') || g.get('אחר')).push(it);
+  for (const arr of g.values()) arr.sort((a, b) => a.at - b.at);
+  return [...g].filter(([, a]) => a.length);
+}
+function renderList() {
+  const t = totals(), need = items().filter(it => rem(it) > 0), cart = items().filter(it => rem(it) <= 0);
+  const last = all('trips').sort((a, b) => b.at - a.at)[0];
+  let html = `<div class="sum"><div><div class="big">כ־${fmt(t.left)} ₪</div><small>${t.need} פריטים${t.noPrice ? ` · ${t.noPrice} בלי מחיר` : ''}${last ? ` · קנייה אחרונה: כ־${fmt(last.total)} ₪` : ''}</small></div>
+    <button type="button" class="shopbtn" data-act="open-shop">${svg('cart')}<span>${trip()?.active ? 'חזרה לקנייה' : 'התחלת קנייה'}</span></button></div>`;
+  if (!need.length && !cart.length) html += `<p class="note">הרשימה ריקה. כתבו בצ'אט מה צריך, או סמנו פריטים ברשימה השבועית.</p>`;
+  for (const [cat, arr] of groupBy(need, CATS)) {
+    const sub = arr.reduce((s, it) => s + (it.price != null ? it.price * rem(it) : 0), 0);
+    html += `<div class="cat"><span>${esc(cat)}</span><span>${sub ? 'כ־' + fmt(sub) + ' ₪' : ''}</span></div><div class="card">${arr.map(rowHtml).join('')}</div>`;
+  }
+  if (cart.length) html += `<details class="done" data-done ${doneOpen ? 'open' : ''}><summary><span>בעגלה (${cart.length})</span><span>כ־${fmt(t.cart)} ₪</span></summary><div class="card">${cart.map(it => `<div class="row"><button type="button" class="nm" data-edit="${esc(it.id)}"><b>${esc(it.name)}</b><small>${esc(qtyTxt(it.qty, it.unit))}</small></button><button type="button" class="btn" data-unget="${esc(it.id)}">החזרה לרשימה</button></div>`).join('')}</div></details>`;
+  $('#list').innerHTML = html;
+}
+const wsel = new Set(LS.get('shop.wsel', []));
+function renderWeekly() {
+  const ws = all('weekly').sort((a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || a.at - b.at);
+  for (const id of [...wsel]) if (!D.weekly[id]) wsel.delete(id);
+  if (!ws.length) {
+    $('#weekly').innerHTML = `<div class="empty"><h2>הרשימה השבועית</h2><p>רשימת בסיס של מה שקונים כמעט כל שבוע. כתבו למטה, למשל: "חלב, 2 לחם, ביצים, קוטג'". בכל שבוע מסמנים מה צריך ומוסיפים לרשימה בלחיצה.</p></div>`;
+    return;
+  }
+  const inList = new Set(items().filter(it => rem(it) > 0).map(it => norm(it.name)));
+  let html = `<div class="wtools"><button type="button" class="btn" data-act="wall">סימון הכל</button><button type="button" class="btn" data-act="wnone">ניקוי סימון</button><span class="muted">${ws.length} פריטים בבסיס</span></div>`;
+  for (const [cat, arr] of groupBy(ws, CATS)) {
+    html += `<div class="cat"><span>${esc(cat)}</span></div><div class="card">` + arr.map(w => `<div class="wrow">
+      <label><input type="checkbox" data-wsel="${esc(w.id)}" ${wsel.has(w.id) ? 'checked' : ''}><span class="t"><span>${esc(w.name)}</span><small>${esc(qtyTxt(w.qty, w.unit))}${w.price != null ? ` · כ־${fmt(w.price * w.qty)} ₪` : ''}</small></span></label>
+      ${inList.has(norm(w.name)) ? '<span class="tag">ברשימה</span>' : ''}
+      <button type="button" class="icon" aria-label="עריכה" data-wedit="${esc(w.id)}">${svg('dots')}</button></div>`).join('') + `</div>`;
+  }
+  const n = wsel.size;
+  html += `<div class="wadd"><button type="button" class="btn pri" data-act="wadd" ${n ? '' : 'disabled'}>${n ? `הוספת ${n} פריטים לרשימה` : 'סמנו מה צריך השבוע'}</button></div>`;
+  $('#weekly').innerHTML = html;
+}
+
+/* ---------- shopping mode ---------- */
+let wakeLock = null;
+async function keepAwake() { try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch {} }
+function openShop() {
+  const tr = trip();
+  if (!tr?.active) { const st = LS.get('shop.store', ''); put('meta', 'trip', { active: true, by: ME.id, store: st, start: Date.now() }); sys('start', { store: st }); }
+  $('#shop').hidden = false; history.pushState({ shop: 1 }, ''); keepAwake(); renderShop(); renderHead();
+}
+function hideShop(fromPop) { if ($('#shop').hidden) return; $('#shop').hidden = true; if (!fromPop && history.state?.shop) history.back(); render(); }
+function renderShop() {
+  const sid = curStoreId(), order = orderFor(sid), st = stores();
+  $('#shStores').innerHTML = [`<button type="button" class="${sid === '' ? 'on' : ''}" data-store="">סדר רגיל</button>`, ...st.map(s => `<button type="button" class="${s.id === sid ? 'on' : ''}" data-store="${esc(s.id)}">${esc(s.name)}</button>`),
+    sid ? `<button type="button" data-act="order" data-id="${esc(sid)}">סידור המחלקות</button>` : '', `<button type="button" data-act="add-store">+ חנות</button>`].join('');
+  const s = st.find(x => x.id === sid);
+  $('#shSub').textContent = s ? s.name : 'בחרו חנות כדי לסדר לפי המחלקות שלה';
+  const need = items().filter(it => rem(it) > 0), got = items().filter(it => (+it.got || 0) > 0);
+  const qs = all('msgs').filter(m => m.kind === 'q' && !m.ans && m.at > Date.now() - 6 * 3600e3).sort((a, b) => a.at - b.at);
+  let html = qs.map(m => `<div class="qcard"><small>שאלה מ${esc(nm(m.by))}</small><p>${esc(m.text)}</p><div class="opts">${(m.opts || []).map((o, i) => `<button type="button" data-ans="${esc(m.id)}" data-i="${i}">${esc(o)}</button>`).join('')}</div></div>`).join('');
+  if (!need.length) html += `<div class="empty"><h2>${got.length ? 'הכל בעגלה' : 'אין מה לקנות'}</h2><p>${got.length ? 'לחצו "סיימתי" כדי לסגור את הקנייה.' : 'הרשימה ריקה.'}</p></div>`;
+  for (const [cat, arr] of groupBy(need, order)) {
+    html += `<div class="scat"><span>${esc(cat)}</span><span>${arr.length}</span></div><div class="card">` + arr.map(it => {
+      const r = rem(it), sm = [qtyTxt(r, it.unit), it.pick, (+it.got || 0) > 0 ? `נקנו ${r2(it.got)}` : ''].filter(Boolean).join(' · ');
+      return `<div class="srow ${fresh.has(it.id) ? 'fresh' : ''}" data-row="${esc(it.id)}"><button type="button" class="tap" data-got="${esc(it.id)}"><span class="box">${svg('check')}</span><span class="sn"><b>${esc(it.name)}</b><small>${esc(sm)}</small></span><span class="sp">${it.price != null ? fmt(it.price * r) + ' ₪' : ''}</span></button><button type="button" class="more" aria-label="אפשרויות" data-sitem="${esc(it.id)}">${svg('dots')}</button></div>`;
+    }).join('') + `</div>`;
+  }
+  if (got.length) html += `<details class="done" data-done ${doneOpen ? 'open' : ''}><summary><span>נקנו (${got.length})</span><span>${svg('down')}</span></summary><div class="card">${got.map(it => `<div class="srow isgot"><button type="button" class="tap" data-unget="${esc(it.id)}"><span class="box">${svg('check')}</span><span class="sn"><b>${esc(it.name)}</b><small>${esc(qtyTxt(Math.min(+it.got, +it.qty), it.unit))} · לחיצה מחזירה לרשימה</small></span><span class="sp">${it.price != null ? fmt(it.price * Math.min(+it.got, +it.qty)) + ' ₪' : ''}</span></button></div>`).join('')}</div></details>`;
+  const body = $('#shBody'), top = body.scrollTop; body.innerHTML = html; body.scrollTop = top;
+  const t = totals();
+  $('#shCart').textContent = fmt(t.cart) + ' ₪';
+  $('#shOf').textContent = `מתוך כ־${fmt(t.est)} ₪${t.noPrice ? ` · ${t.noPrice} בלי מחיר` : ''}`;
+  $('#shProg').style.width = (t.est ? Math.min(100, t.cart / t.est * 100) : 0) + '%';
+}
+function markGot(id, btnRow) {
+  const it = D.items[id]; if (!it) return;
+  btnRow?.classList.add('going');
+  setTimeout(() => { patch('items', id, { got: +it.qty }); }, 260);
+}
+function finishTrip() {
+  const got = items().filter(it => (+it.got || 0) > 0);
+  const total = got.reduce((s, it) => s + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
+  const tr = trip(), stName = stores().find(s => s.id === tr?.store)?.name || '';
+  for (const it of got) {
+    remember(it);
+    if (+it.got >= +it.qty) del('items', it.id); else patch('items', it.id, { qty: r2(+it.qty - +it.got), got: 0 });
+  }
+  put('trips', gid('t'), { at: Date.now(), by: ME.id, store: stName, total: r2(total), count: got.length });
+  put('meta', 'trip', { active: false, by: ME.id, end: Date.now(), store: tr?.store ?? '' });
+  sys('end', { count: got.length, total: r2(total) });
+  try { wakeLock?.release(); } catch {}
+  hideShop(); closeSheet(); toast(`הקנייה נשמרה: כ־${fmt(total)} ₪`);
+}
+function setStore(id) { LS.set('shop.store', id); const tr = trip(); if (tr?.active) patch('meta', 'trip', { store: id }); renderShop(); }
+
+/* ---------- sheets ---------- */
+function openSheet(html, bind) { $('#panel').innerHTML = html; $('#sheet').hidden = false; bind?.($('#panel')); const f = $('#panel').querySelector('input,select,button'); f?.focus({ preventScroll: true }); }
+function closeSheet() { $('#sheet').hidden = true; $('#panel').innerHTML = ''; }
+const unitOpts = sel => UNITS.map(u => `<option ${u === sel ? 'selected' : ''}>${u}</option>`).join('');
+const catOpts = sel => CATS.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
+const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; };
+
+function editItem(id) {
+  const it = D.items[id]; if (!it) return;
+  const inW = all('weekly').some(w => norm(w.name) === norm(it.name));
+  openSheet(`<h2>${esc(it.name)}</h2><p>נוסף ע״י ${esc(nm(it.by))} · ${esc(new Date(it.at).toLocaleDateString('he-IL'))}</p>
+    <label class="f">שם<input id="eN" value="${esc(it.name)}"></label>
+    <div class="grid2"><label class="f">כמות<input id="eQ" inputmode="decimal" value="${esc(r2(it.qty))}"></label><label class="f">יחידה<select id="eU">${unitOpts(it.unit)}</select></label></div>
+    <div class="grid2"><label class="f">מחיר משוער ליחידה (₪)<input id="eP" inputmode="decimal" value="${it.price != null ? esc(it.price) : ''}" placeholder="לא ידוע"></label><label class="f">קטגוריה<select id="eC">${catOpts(it.cat)}</select></label></div>
+    <label class="f">בחירה / הערה<input id="eK" value="${esc(it.pick || '')}" placeholder="למשל: תנובה, 3%"></label>
+    <div class="btns"><button type="button" class="btn pri wide" id="eS">שמירה</button><button type="button" class="btn" id="eW" ${inW ? 'disabled' : ''}>${inW ? 'ברשימה השבועית' : 'לרשימה השבועית'}</button><button type="button" class="btn del" id="eD">מחיקה</button></div>`, p => {
+    p.querySelector('#eS').onclick = () => {
+      const name = p.querySelector('#eN').value.trim() || it.name, q = num(p.querySelector('#eQ').value), pr = num(p.querySelector('#eP').value);
+      const v = { name, qty: q && q > 0 ? q : it.qty, unit: p.querySelector('#eU').value, uset: true, price: pr, cat: p.querySelector('#eC').value, pick: p.querySelector('#eK').value.trim() };
+      patch('items', id, v); remember({ ...it, ...v }); closeSheet();
+    };
+    p.querySelector('#eW').onclick = () => { put('weekly', gid('w'), { name: it.name, qty: it.qty, unit: it.unit, price: it.price ?? null, cat: it.cat, at: Date.now() }); toast('נוסף לרשימה השבועית'); closeSheet(); };
+    p.querySelector('#eD').onclick = () => { const { id: _, ...data } = it; del('items', id); closeSheet(); toast('נמחק', { undo: () => put('items', id, data) }); };
+  });
+}
+function editWeekly(id) {
+  const w = D.weekly[id]; if (!w) return;
+  openSheet(`<h2>${esc(w.name)}</h2><p>פריט ברשימה השבועית</p>
+    <label class="f">שם<input id="eN" value="${esc(w.name)}"></label>
+    <div class="grid2"><label class="f">כמות<input id="eQ" inputmode="decimal" value="${esc(r2(w.qty))}"></label><label class="f">יחידה<select id="eU">${unitOpts(w.unit)}</select></label></div>
+    <div class="grid2"><label class="f">מחיר משוער ליחידה (₪)<input id="eP" inputmode="decimal" value="${w.price != null ? esc(w.price) : ''}"></label><label class="f">קטגוריה<select id="eC">${catOpts(w.cat)}</select></label></div>
+    <div class="btns"><button type="button" class="btn pri wide" id="eS">שמירה</button><button type="button" class="btn del" id="eD">הסרה מהרשימה השבועית</button></div>`, p => {
+    p.querySelector('#eS').onclick = () => { const q = num(p.querySelector('#eQ').value); patch('weekly', id, { name: p.querySelector('#eN').value.trim() || w.name, qty: q && q > 0 ? q : w.qty, unit: p.querySelector('#eU').value, price: num(p.querySelector('#eP').value), cat: p.querySelector('#eC').value }); closeSheet(); };
+    p.querySelector('#eD').onclick = () => { del('weekly', id); wsel.delete(id); LS.set('shop.wsel', [...wsel]); closeSheet(); };
+  });
+}
+function shopItem(id) {
+  const it = D.items[id]; if (!it) return;
+  let got = +it.got || 0; const step = it.unit === 'ק״ג' ? 0.5 : 1;
+  openSheet(`<h2>${esc(it.name)}</h2><p>צריך ${esc(qtyTxt(it.qty, it.unit))}${it.pick ? ' · ' + esc(it.pick) : ''}</p>
+    <label class="f">כמה נכנס לעגלה?</label>
+    <div class="stepper"><button type="button" id="gM" aria-label="פחות">${svg('minus')}</button><b id="gV"></b><button type="button" id="gP" aria-label="יותר">${svg('plus')}</button></div>
+    <label class="f">מחיר ליחידה בפועל (₪)<input id="eP" inputmode="decimal" value="${it.price != null ? esc(it.price) : ''}" placeholder="לא ידוע"></label>
+    <div class="btns"><button type="button" class="btn pri wide" id="eS">שמירה</button><button type="button" class="btn del" id="eD">הסרה מהרשימה</button></div>
+    <hr><label class="f">לשאול את הבית<input id="eA" placeholder="למשל: תנובה או טרה?"></label>
+    <div class="btns"><button type="button" class="btn acc wide" id="eAsk">שליחת שאלה</button></div>`, p => {
+    const show = () => { p.querySelector('#gV').textContent = qtyTxt(got, it.unit); };
+    show();
+    p.querySelector('#gM').onclick = () => { got = Math.max(0, r2(got - step)); show(); };
+    p.querySelector('#gP').onclick = () => { got = r2(got + step); show(); };
+    p.querySelector('#eS').onclick = () => { const pr = num(p.querySelector('#eP').value); const v = { got, price: pr }; if (got > +it.qty) v.qty = got; patch('items', id, v); remember({ ...it, ...v }); closeSheet(); };
+    p.querySelector('#eD').onclick = () => { const { id: _, ...data } = it; del('items', id); closeSheet(); toast('הוסר', { undo: () => put('items', id, data) }); };
+    p.querySelector('#eAsk').onclick = () => {
+      const t = p.querySelector('#eA').value.trim(); if (!t) return;
+      const q = makeQuestion(t.endsWith('?') ? t : t + '?', it);
+      if (q.opts.length < 2) { toast('כתבו שתי אפשרויות עם "או", למשל: תנובה או טרה?'); return; }
+      ask(`${it.name}: ${t.endsWith('?') ? t : t + '?'}`, q.opts, id); closeSheet(); toast('השאלה נשלחה לבני הבית');
+    };
+  });
+}
+function addStoreSheet() {
+  openSheet(`<h2>חנות חדשה</h2><p>לכל חנות יש סדר מחלקות משלה. אחרי השמירה מסדרים את המחלקות לפי הסדר בחנות.</p>
+    <label class="f">שם החנות<input id="sN" placeholder="למשל: הסופר ליד הבית"></label>
+    <div class="btns"><button type="button" class="btn pri wide" id="sS">שמירה וסידור מחלקות</button></div>`, p => {
+    p.querySelector('#sS').onclick = () => {
+      const name = p.querySelector('#sN').value.trim(); if (!name) return;
+      const id = gid('s'), list = [...stores(), { id, name, order: [...CATS] }];
+      put('meta', 'stores', { list }); setStore(id); orderSheet(id);
+    };
+  });
+}
+function orderSheet(id) {
+  const s = stores().find(x => x.id === id); if (!s) return;
+  const order = orderFor(id);
+  const draw = p => {
+    p.querySelector('.olist').innerHTML = order.map((c, i) => `<div class="orow"><span>${i + 1}. ${esc(c)}</span><button type="button" aria-label="למעלה" data-mv="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''}>${svg('up')}</button><button type="button" aria-label="למטה" data-mv="${i}" data-d="1" ${i === order.length - 1 ? 'disabled' : ''}>${svg('down')}</button></div>`).join('');
+  };
+  openSheet(`<h2>סדר המחלקות ב${esc(s.name)}</h2><p>מה פוגשים ראשון כשנכנסים לחנות? הזיזו למעלה ולמטה.</p><div class="olist"></div>
+    <div class="btns"><button type="button" class="btn pri wide" id="oS">שמירה</button><button type="button" class="btn del" id="oD">מחיקת החנות</button></div>`, p => {
+    draw(p);
+    p.querySelector('.olist').onclick = e => { const b = e.target.closest('[data-mv]'); if (!b) return; const i = +b.dataset.mv, j = i + +b.dataset.d; [order[i], order[j]] = [order[j], order[i]]; draw(p); p.querySelector(`[data-mv="${j}"][data-d="${b.dataset.d}"]`)?.focus(); };
+    p.querySelector('#oS').onclick = () => { put('meta', 'stores', { list: stores().map(x => x.id === id ? { ...x, order: [...order] } : x) }); closeSheet(); toast('הסדר נשמר'); };
+    p.querySelector('#oD').onclick = () => { put('meta', 'stores', { list: stores().filter(x => x.id !== id) }); if (curStoreId() === id) setStore(''); closeSheet(); };
+  });
+}
+function confirmFinish() {
+  const got = items().filter(it => (+it.got || 0) > 0), left = items().filter(it => rem(it) > 0).length;
+  const total = got.reduce((s, it) => s + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
+  openSheet(`<h2>לסיים את הקנייה?</h2><p>נקנו ${got.length} פריטים בכ־${fmt(total)} ₪.${left ? ` ${left} פריטים שלא נקנו יישארו ברשימה.` : ''}</p>
+    <div class="btns"><button type="button" class="btn pri wide" id="fY">סיום ושמירה</button><button type="button" class="btn" id="fN">עוד לא</button></div>`, p => {
+    p.querySelector('#fY').onclick = finishTrip; p.querySelector('#fN').onclick = closeSheet;
+  });
+}
+function inviteLink() { return `${location.origin}${location.pathname}#join=${H.hid}.${H.secret}`; }
+async function shareInvite() {
+  const url = inviteLink(), text = 'הצטרפו לרשימת הקניות של הבית:';
+  try { if (navigator.share) { await navigator.share({ title: 'הקניות של הבית', text, url }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); } catch { toast('לא הצלחתי להעתיק. השתמשו בכפתור וואטסאפ.'); }
+}
+function settingsSheet() {
+  const st = stores(), canNotify = 'Notification' in window;
+  openSheet(`<h2>הגדרות</h2>
+    <label class="f">השם שלי<input id="sMe" value="${esc(ME.name)}"></label>
+    <div class="btns"><button type="button" class="btn" id="sMeS">שמירת השם</button></div>
+    <hr><h2>בני המשפחה</h2><p>${Object.values(D.members).map(m => esc(m.name)).join(', ') || 'רק אתם בינתיים'}</p>
+    <div class="btns"><button type="button" class="btn pri wide" id="sInv">${svg('share')}הזמנת בן/בת משפחה</button><a class="btn" id="sWa" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a></div>
+    <hr><h2>חנויות</h2><p>לכל חנות סדר מחלקות משלה, כדי שבמצב קנייה הרשימה תהיה בסדר של המעברים.</p>
+    <div class="srows">${st.map(s => `<div class="sline"><span>${esc(s.name)}</span><button type="button" class="btn" data-act="order" data-id="${esc(s.id)}">סידור מחלקות</button></div>`).join('') || '<p>עוד לא הוגדרו חנויות.</p>'}</div>
+    <div class="btns"><button type="button" class="btn" data-act="add-store">+ הוספת חנות</button></div>
+    ${canNotify ? `<hr><h2>התראות</h2><p>התראה כשמישהו מוסיף פריט או שואל שאלה, גם כשהאפליקציה ברקע.</p><div class="btns"><button type="button" class="btn" id="sNo">${LS.get('shop.notify', false) && Notification.permission === 'granted' ? 'התראות פועלות. לחצו לכיבוי' : 'הפעלת התראות'}</button></div>` : ''}
+    <hr><h2>ניקיון</h2><div class="btns"><button type="button" class="btn del" id="sClr">מחיקת היסטוריית הצ'אט</button><button type="button" class="btn del" id="sOut">יציאה מהרשימה במכשיר הזה</button></div>
+    <p style="margin-top:14px;font-size:13px">המחירים הם הערכה בלבד. המחיר שמוזן ידנית נזכר לפעם הבאה.</p>`, p => {
+    p.querySelector('#sMeS').onclick = () => { const n = p.querySelector('#sMe').value.trim(); if (!n) return; ME.name = n; LS.set('shop.me', ME); put('members', ME.id, { name: n, at: Date.now() }); toast('השם נשמר'); };
+    p.querySelector('#sInv').onclick = shareInvite;
+    const no = p.querySelector('#sNo');
+    if (no) no.onclick = async () => {
+      if (LS.get('shop.notify', false) && Notification.permission === 'granted') { LS.set('shop.notify', false); no.textContent = 'הפעלת התראות'; return; }
+      const r = await Notification.requestPermission().catch(() => 'denied');
+      if (r === 'granted') { LS.set('shop.notify', true); no.textContent = 'התראות פועלות. לחצו לכיבוי'; toast('התראות הופעלו'); } else toast('ההתראות חסומות בהגדרות הטלפון');
+    };
+    p.querySelector('#sClr').onclick = () => { if (p.querySelector('#sClr').dataset.ok) { Object.keys(D.msgs).forEach(id => del('msgs', id)); closeSheet(); toast('הצ\'אט נמחק'); } else { p.querySelector('#sClr').dataset.ok = 1; p.querySelector('#sClr').textContent = 'לחצו שוב לאישור'; } };
+    p.querySelector('#sOut').onclick = () => { if (p.querySelector('#sOut').dataset.ok) { LS.del('shop.h'); location.hash = ''; location.reload(); } else { p.querySelector('#sOut').dataset.ok = 1; p.querySelector('#sOut').textContent = 'בטוח? לחצו שוב'; } };
+  });
+}
+
+/* ---------- onboarding ---------- */
+function parseJoin(s) { const m = String(s || '').match(/join=([0-9a-f-]{36})\.([0-9a-f]{40,80})/i); return m ? { hid: m[1], secret: m[2] } : null; }
+function showOnboarding() {
+  const o = $('#onb'), box = $('#onbin'); o.hidden = false;
+  const join = parseJoin(location.hash);
+  if (!ME?.name) {
+    box.innerHTML = `<img class="logo" src="icons/icon-192.png" alt=""><h2>הקניות של הבית</h2><p>רשימה אחת לכל המשפחה. כותבים כמו בוואטסאפ, וכולם רואים מיד.</p>
+      <label for="oName">איך קוראים לך?</label><input id="oName" autocomplete="given-name" placeholder="השם שיופיע לבני המשפחה"><div class="err" id="oErr"></div>
+      <button type="button" class="btn acc" id="oGo">המשך</button>`;
+    const go = () => { const n = $('#oName').value.trim(); if (!n) { $('#oErr').textContent = 'צריך שם כדי שידעו מי כתב'; return; } ME = { id: ME?.id || gid('u'), name: n }; LS.set('shop.me', ME); showOnboarding(); };
+    $('#oGo').onclick = go; $('#oName').onkeydown = e => { if (e.key === 'Enter') go(); }; $('#oName').focus();
+    return;
+  }
+  if (join) { joinHousehold(join); return; }
+  box.innerHTML = `<img class="logo" src="icons/icon-192.png" alt=""><h2>שלום ${esc(ME.name)}</h2><p>אפשר לפתוח רשימה חדשה למשפחה, או להצטרף לרשימה שמישהו כבר פתח.</p>
+    <button type="button" class="btn acc" id="oNew">פתיחת רשימה משפחתית חדשה</button>
+    <p style="margin:22px 0 8px">קיבלתם קישור הזמנה? הדביקו אותו כאן:</p><input id="oLink" placeholder="קישור ההזמנה" inputmode="url"><div class="err" id="oErr"></div>
+    <button type="button" class="btn ghost" id="oJoin">הצטרפות</button>`;
+  $('#oNew').onclick = async () => {
+    $('#oNew').disabled = true; $('#oErr').textContent = '';
+    try { const r = await rpc('shop_create', { p_name: ME.name }); await enter({ hid: r.id, secret: r.secret }, true); }
+    catch (e) { $('#oErr').textContent = 'אין חיבור כרגע. נסו שוב בעוד רגע.'; $('#oNew').disabled = false; }
+  };
+  $('#oJoin').onclick = () => { const j = parseJoin($('#oLink').value); if (!j) { $('#oErr').textContent = 'זה לא נראה כמו קישור הזמנה'; return; } joinHousehold(j); };
+}
+async function joinHousehold(j) {
+  const box = $('#onbin');
+  box.innerHTML = `<img class="logo" src="icons/icon-192.png" alt=""><h2>מצטרפים לרשימה…</h2><div class="err" id="oErr"></div>`;
+  try { await rpc('shop_pull', { p_hid: j.hid, p_secret: j.secret, p_since: 999999999999 }); await enter(j, false); }
+  catch (e) {
+    history.replaceState(null, '', location.pathname + location.search);
+    box.innerHTML = `<h2>לא הצלחנו להצטרף</h2><p>${e.code === '28000' ? 'הקישור לא תקף. בקשו קישור חדש מבן המשפחה ששלח אותו.' : 'אין חיבור לאינטרנט כרגע.'}</p><button type="button" class="btn acc" id="oBack">חזרה</button>`;
+    $('#oBack').onclick = showOnboarding;
+  }
+}
+async function enter(h, isNew) {
+  H = h; LS.set('shop.h', H); loadCache();
+  history.replaceState(null, '', location.pathname + location.search);
+  put('members', ME.id, { name: ME.name, at: Date.now() });
+  $('#onb').hidden = true; start();
+  if (isNew) openSheet(`<h2>הרשימה מוכנה</h2><p>עכשיו מזמינים את בני המשפחה. כל מי שפותח את הקישור מצטרף לאותה רשימה.</p>
+    <div class="btns"><button type="button" class="btn pri wide" id="iS">${svg('share')}שליחת הזמנה</button></div>
+    <div class="btns"><a class="btn wide" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a><button type="button" class="btn" id="iL">אחר כך</button></div>`, p => {
+    p.querySelector('#iS').onclick = shareInvite; p.querySelector('#iL').onclick = closeSheet;
+  });
+}
+
+/* ---------- events ---------- */
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + t));
+  $('#txt').placeholder = t === 'weekly' ? 'הוספה לרשימה השבועית: חלב, 2 לחם…' : 'כתבו מה צריך: חלב, 2 לחם, ביצים';
+  if (t === 'chat') firstChat = true;
+  render();
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('button,a,[data-act]'); if (!t) return;
+  const d = t.dataset;
+  if (d.tab) return setTab(d.tab);
+  if (d.ex) { $('#txt').value = d.ex; grow(); $('#txt').focus(); return; }
+  if (d.edit) return editItem(d.edit);
+  if (d.wedit) return editWeekly(d.wedit);
+  if (d.sitem) return shopItem(d.sitem);
+  if (d.ans) return answer(d.ans, +d.i);
+  if (d.got) return markGot(d.got, t.closest('.srow'));
+  if (d.unget) { patch('items', d.unget, { got: 0 }); return; }
+  if (d.dq) { const it = D.items[d.dq]; if (!it) return; const nq = r2(+it.qty + +d.d); if (nq - (+it.got || 0) <= 0) { const { id, ...data } = it; del('items', it.id); toast(`${it.name} הוסר`, { undo: () => put('items', id, data) }); } else patch('items', it.id, { qty: nq }); return; }
+  if (d.store !== undefined) return setStore(d.store);
+  switch (d.act) {
+    case 'open-shop': return openShop();
+    case 'order': return orderSheet(d.id);
+    case 'add-store': return addStoreSheet();
+    case 'wall': all('weekly').forEach(w => wsel.add(w.id)); LS.set('shop.wsel', [...wsel]); return renderWeekly();
+    case 'wnone': wsel.clear(); LS.set('shop.wsel', []); return renderWeekly();
+    case 'wadd': {
+      const sel = all('weekly').filter(w => wsel.has(w.id)); if (!sel.length) return;
+      const undo = [], chips = addParts(sel.map(w => ({ name: w.name, qty: w.qty, unit: w.unit, cat: w.cat, wprice: w.price ?? null })), undo, { keep: true });
+      const mid = say('מהרשימה השבועית: ' + sel.map(w => w.name).join(', '), chips); undo.push(() => del('msgs', mid));
+      wsel.clear(); LS.set('shop.wsel', []);
+      toast(`נוספו ${chips.filter(c => c.t === 'new').length} פריטים`, { undo: () => undo.reverse().forEach(f => f()) });
+      return setTab('list');
+    }
+  }
+});
+document.addEventListener('change', e => {
+  const w = e.target.dataset?.wsel; if (!w) return;
+  e.target.checked ? wsel.add(w) : wsel.delete(w); LS.set('shop.wsel', [...wsel]);
+  const b = document.querySelector('[data-act="wadd"]'); if (b) { b.disabled = !wsel.size; b.textContent = wsel.size ? `הוספת ${wsel.size} פריטים לרשימה` : 'סמנו מה צריך השבוע'; }
+});
+document.addEventListener('toggle', e => { if (e.target.matches?.('details[data-done]')) doneOpen = e.target.open; }, true);
+$('#goShop').onclick = openShop;
+$('#gear').onclick = settingsSheet;
+$('#shHide').onclick = () => hideShop();
+$('#shDone').onclick = confirmFinish;
+$('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+window.addEventListener('popstate', () => { if (!$('#sheet').hidden) { closeSheet(); return; } if (!$('#shop').hidden) hideShop(true); });
+
+const txt = $('#txt');
+function grow() { txt.style.height = 'auto'; txt.style.height = Math.min(140, txt.scrollHeight) + 'px'; syncBtns(); }
+function syncBtns() { const empty = !txt.value.trim(); $('#mic').hidden = !SR || !empty; $('#send').hidden = !!SR && empty; }
+txt.addEventListener('input', grow);
+txt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); } });
+$('#composer').addEventListener('submit', e => {
+  e.preventDefault(); const v = txt.value; if (!v.trim()) return;
+  txt.value = ''; grow();
+  if (tab === 'weekly') addWeeklyText(v); else handleText(v);
+  if (tab === 'chat') { firstChat = true; }
+});
+$('#shAdd').addEventListener('submit', e => { e.preventDefault(); const i = $('#shIn'), v = i.value; if (!v.trim()) return; i.value = ''; handleText(v); });
+
+/* voice */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+$('#mic').onclick = () => {
+  if (rec) { rec.stop(); return; }
+  try {
+    rec = new SR(); rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false;
+    const base = txt.value ? txt.value.trim() + ' ' : '';
+    rec.onresult = ev => { let s = ''; for (const r of ev.results) s += r[0].transcript; txt.value = base + s; grow(); };
+    rec.onerror = ev => { if (ev.error === 'not-allowed') toast('צריך לאשר גישה למיקרופון'); };
+    rec.onend = () => { $('#mic').classList.remove('rec'); rec = null; syncBtns(); if (txt.value.trim()) txt.focus(); };
+    $('#mic').classList.add('rec'); rec.start();
+  } catch { rec = null; $('#mic').classList.remove('rec'); }
+};
+
+/* ---------- start ---------- */
+let started = false;
+function start() {
+  if (started) { render(); return; }
+  started = true;
+  render(); pull(); flush();
+  const rt = () => connectRealtime();
+  if (window.supabase) rt(); else window.addEventListener('load', rt);
+  setInterval(() => { if (!document.hidden) pull(); }, REALTIME ? 25000 : 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull(); flush(); if (!$('#shop').hidden) keepAwake(); } });
+  window.addEventListener('online', () => { flush(); pull(); });
+  window.addEventListener('offline', () => setNet(false));
+  setTimeout(() => { if (!loaded) $('#sub').textContent = 'אין חיבור. מוצגת הרשימה השמורה.'; }, 10000);
+  const shared = new URLSearchParams(location.search).get('text') || new URLSearchParams(location.search).get('title');
+  if (shared) { txt.value = shared; grow(); setTab('chat'); history.replaceState(null, '', location.pathname); }
+  if (new URLSearchParams(location.search).get('go') === 'shop') { history.replaceState(null, '', location.pathname); openShop(); }
+}
+syncBtns();
+if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
+const j = parseJoin(location.hash);
+if (H && ME?.name && !(j && j.hid !== H.hid)) { if (j) history.replaceState(null, '', location.pathname + location.search); loadCache(); start(); }
+else { if (j && H && j.hid !== H.hid) { H = null; } showOnboarding(); }
+})();

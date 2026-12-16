@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#1c4a39">
+<meta name="mobile-web-app-capable" content="yes">
+<title>הקניות של הבית</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-cart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.4 11.2a1.5 1.5 0 0 0 1.5 1.2h8.7a1.5 1.5 0 0 0 1.5-1.1L21 8H6.2"/><circle cx="9.5" cy="20" r="1.3"/><circle cx="17.5" cy="20" r="1.3"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M18 7h2M4 17h4M13 17h7"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="10.5" cy="17" r="2.3"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path fill="currentColor" d="M3.4 12 20.6 3.6c.5-.2 1 .3.8.8L18.3 12l3.1 7.6c.2.5-.3 1-.8.8L3.4 12Z"/><path d="M18.3 12H9" stroke="var(--brand2)" stroke-width="1.6"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5.5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="18.5" r="1.8"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-ticks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12.5l4 4L14 8M10 15l1.5 1.5L20 8"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/></symbol>
+  </defs>
+</svg>
+
+<div id="app">
+  <header>
+    <div class="top">
+      <div class="ttl"><h1>הקניות של הבית</h1><p id="sub">טוען…</p></div>
+      <button id="goShop" class="shopbtn" type="button"><svg class="i"><use href="#i-cart"/></svg><span>קנייה</span></button>
+      <button id="gear" class="icon" type="button" aria-label="הגדרות"><svg class="i"><use href="#i-gear"/></svg></button>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button type="button" data-tab="chat" class="on">צ'אט</button>
+      <button type="button" data-tab="list">רשימה<span id="cnt" class="badge" hidden></span></button>
+      <button type="button" data-tab="weekly">שבועי</button>
+    </nav>
+    <div id="live" class="live" hidden></div>
+    <div id="net" class="net" hidden>אין חיבור כרגע. השינויים נשמרים ויישלחו כשהחיבור יחזור.</div>
+  </header>
+  <main>
+    <section id="v-chat" class="view on"><div id="msgs"></div></section>
+    <section id="v-list" class="view"><div id="list"></div></section>
+    <section id="v-weekly" class="view"><div id="weekly"></div></section>
+  </main>
+  <form id="composer" autocomplete="off">
+    <textarea id="txt" rows="1" enterkeyhint="send" placeholder="כתבו מה צריך: חלב, 2 לחם, ביצים"></textarea>
+    <button id="mic" class="round" type="button" aria-label="הקלטה קולית" hidden><svg class="i"><use href="#i-mic"/></svg></button>
+    <button id="send" class="round" type="submit" aria-label="שליחה"><svg class="i"><use href="#i-send"/></svg></button>
+  </form>
+</div>
+
+<div id="shop" class="shop" hidden>
+  <div class="shin">
+    <div class="shead">
+      <button id="shHide" class="icon" type="button" aria-label="חזרה לרשימה"><svg class="i"><use href="#i-back"/></svg></button>
+      <div class="ttl"><b>מצב קנייה</b><small id="shSub"></small></div>
+      <button id="shDone" class="donebtn" type="button">סיימתי</button>
+    </div>
+    <div id="shStores" class="stores"></div>
+    <div id="shBody" class="shbody"></div>
+    <form id="shAdd" class="shadd" autocomplete="off">
+      <input id="shIn" placeholder="נזכרתם במשהו? כתבו כאן" enterkeyhint="send">
+      <button class="round" type="submit" aria-label="הוספה"><svg class="i"><use href="#i-plus"/></svg></button>
+    </form>
+    <div class="sbar">
+      <div class="prog"><i id="shProg"></i></div>
+      <div class="sbt"><span>בעגלה</span><b id="shCart">0 ₪</b><span id="shOf"></span></div>
+    </div>
+  </div>
+</div>
+
+<div id="onb" class="onb" hidden><div class="onbin" id="onbin"></div></div>
+<div id="sheet" class="sheet" hidden><div class="panel" id="panel" role="dialog" aria-modal="true"></div></div>
+<div id="toasts" aria-live="polite"></div>
+
+<script src="vendor/supabase.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
