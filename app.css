@@ -183,3 +183,25 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .onb .err{color:#ffd0c0;min-height:22px;font-size:14.5px}
 
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* category colors */
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--c,#9e9e9e);margin-inline-end:7px;vertical-align:1px;flex:none}
+.cat>span:first-child,.scat>span:first-child{display:inline-flex;align-items:center;color:light-dark(color-mix(in srgb,var(--c) 70%,#000),color-mix(in srgb,var(--c) 60%,#fff))}
+.card.tint{border-inline-start:5px solid var(--c)}
+.chip .dot{width:8px;height:8px;margin-inline-end:5px}
+.catdots{display:flex;flex-wrap:wrap;gap:6px 14px}
+.catdots span{display:inline-flex;align-items:center;white-space:nowrap}
+.clist{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.crow{display:flex;align-items:center;gap:6px}
+.crow input{flex:1;min-height:44px;border-radius:10px;border:1px solid light-dark(#0002,#fff3);background:var(--paper);padding:0 10px;font:inherit;color:inherit}
+.crow input:disabled{opacity:.6}
+.crow button{width:40px;height:44px;border-radius:10px;display:grid;place-items:center;flex:none;color:inherit}
+.crow button:disabled{opacity:.25}
+.crow button svg{width:20px;height:20px}
+.crow .sw{width:44px;background:var(--c);border:3px solid var(--paper);box-shadow:0 0 0 1px light-dark(#0003,#fff4)}
+.crow .x{font-size:18px;color:var(--acc)}
+.pal{display:flex;flex-wrap:wrap;gap:8px;padding:6px 0 10px}
+.pal button{width:36px;height:36px;border-radius:50%;background:var(--c);border:3px solid var(--paper);box-shadow:0 0 0 1px light-dark(#0003,#fff4)}
+.pal button.on{box-shadow:0 0 0 3px var(--brand2)}
+.cadd{display:flex;gap:8px}
+.cadd input{flex:1;min-height:46px;border-radius:10px;border:1px solid light-dark(#0002,#fff3);background:var(--paper);padding:0 10px;font:inherit;color:inherit}

@@ -33,7 +33,13 @@ function dayLabel(t) {
 }
 
 /* ---------- grocery knowledge ---------- */
-const CATS = ['ירקות ופירות', 'מוצרי חלב וביצים', 'לחם ומאפים', 'בשר, עוף ודגים', 'קפואים', 'יבשים ושימורים', 'חטיפים ומתוקים', 'שתייה', 'ניקיון', 'טואלטיקה ותינוקות', 'אחר'];
+const DEFCATS = [['ירקות ופירות', '#43a047'], ['מוצרי חלב וביצים', '#1e88e5'], ['לחם ומאפים', '#c68a2c'], ['בשר, עוף ודגים', '#d84339'], ['קפואים', '#26a6c9'], ['יבשים ושימורים', '#8d6e63'], ['תבלינים ואפייה', '#ef7d22'], ['חטיפים ומתוקים', '#d6457f'], ['שתייה', '#5c6bc0'], ['חומרי ניקוי', '#00897b'], ['חד״פ ואירוח', '#78909c'], ['טואלטיקה ותינוקות', '#9c64c8'], ['אחר', '#9e9e9e']].map(([n, c]) => ({ n, c }));
+const PALETTE = ['#43a047', '#7cb342', '#00897b', '#26a6c9', '#1e88e5', '#5c6bc0', '#9c64c8', '#d6457f', '#d84339', '#ef7d22', '#c68a2c', '#8d6e63', '#78909c', '#9e9e9e'];
+const CAT_ALIAS = { 'ניקיון': 'חומרי ניקוי' };
+function catList() { const l = (D.meta?.cats?.list || DEFCATS).filter(x => x && x.n); return l.some(x => x.n === 'אחר') ? l : [...l, { n: 'אחר', c: '#9e9e9e' }]; }
+function CATS() { return catList().map(x => x.n); }
+const catName = c => { const a = CAT_ALIAS[c] || c; return CATS().includes(a) ? a : 'אחר'; };
+const catColor = c => catList().find(x => x.n === catName(c))?.c || '#9e9e9e';
 const UNITS = ['יח׳', 'ק״ג', 'גרם', 'ליטר', 'חבילה', 'מארז', 'תבנית', 'שישייה', 'בקבוק', 'פחית', 'שקית', 'קרטון'];
 const KWS = {
   'ירקות ופירות': 'עגבני,מלפפון,מלפפונים,בצל,שום,תפוחי אדמה,תפוח אדמה,תפוחים,תפוח,בננ,גזר,חסה,פלפל,אבוקדו,לימון,תפוז,ענבים,אבטיח,מלון,קישוא,חציל,כרוב,פטרוזיליה,כוסברה,שמיר,נענע,תות,אגס,קלמנטינ,בטטה,פטריות,סלק,צנונית,ירקות,פירות,אפרסק,שזיפ,מנגו,קיווי,דלעת,ברוקולי,כרובית,סלרי,ג׳ינג׳ר,גינגר,רימון,אננס,פומלה,אשכולית,נקטרינ',
@@ -41,10 +47,12 @@ const KWS = {
   'לחם ומאפים': 'לחם,לחמני,פיתות,פיתה,חלה,חלות,באגט,טורטיי,קרואסון,מאפה,עוגיות מלוחות,פרנה,לאפה',
   'בשר, עוף ודגים': 'עוף,חזה,שוקיים,כרעיים,כנפיים,בשר,טחון,שניצל,סלמון,דג,דגים,נקניק,פסטרמה,המבורגר,כבד,סטייק,הודו,קבב,אנטריקוט,פרגית,אמנון,דניס,שווארמה',
   'קפואים': 'גלידה,קפוא,קפואה,קפואים,אפונה,בורקס,ג׳חנון,גחנון,מלאווח,מלוואח,פיצה,ארטיק,פירה קפוא',
-  'יבשים ושימורים': 'אורז,פסטה,ספגטי,קמח,סוכר,מלח,שמן,קפה,תה,טונה,שימורים,רסק,קטשופ,מיונז,חומוס,טחינה,דבש,ריבה,ממרח,קורנפלקס,דגני,פתיתים,קוסקוס,עדשים,שעועית,פירורי לחם,תבלין,פפריקה,כמון,אבקת אפייה,שמרים,שוקו,נס קפה,זיתים,מלפפון חמוץ,חמוצים,שקדים,אגוזים,גרנולה,חומץ,רוטב,מרק,פירה,נודלס,קרקר',
+  'יבשים ושימורים': 'אורז,פסטה,ספגטי,שמן,קפה,תה,טונה,שימורים,רסק,קטשופ,מיונז,חומוס,טחינה,דבש,ריבה,ממרח,קורנפלקס,דגני,פתיתים,קוסקוס,עדשים,שעועית,שוקו,נס קפה,זיתים,מלפפון חמוץ,חמוצים,שקדים,אגוזים,גרנולה,חומץ,רוטב,מרק,פירה,נודלס,קרקר',
   'חטיפים ומתוקים': 'במבה,ביסלי,חטיף,שוקולד,עוגיות,עוגה,ופל,וופל,סוכריות,מסטיק,צ׳יפס,ציפס,פופקורן,גרעינים,קרמבו,תפוצ׳יפס,דובונים,מרשמלו,פסק זמן,קליק,כיף כף',
   'שתייה': 'מים,סודה,קולה,מיץ,בירה,יין,תירוש,ספרייט,פאנטה,שוופס,פריגת,נביעות,משקה,ענבים לבנים,קפה קר,תה קר,מי עדן',
-  'ניקיון': 'סבון כלים,נוזל כלים,אקונומיקה,כביסה,מרכך כביסה,ספוג,ספוגים,נייר סופג,שקיות זבל,שקית זבל,מטליות,נייר אלומיניום,ניילון נצמד,טבליות,מסיר שומנים,נוזל רצפה,מגבונים לניקוי,נייר כסף,שקיות אוכל',
+  'תבלינים ואפייה': 'קמח,סוכר,מלח,תבלין,תבלינים,פפריקה,כמון,כורכום,אורגנו,קינמון,זעתר,פלפל שחור,פלפל לבן,שום גבישי,בצל מטוגן,אבקת מרק,אבקת אפייה,סודה לשתייה,שמרים,וניל,סוכר וניל,תמצית וניל,קקאו,אבקת סוכר,סוכר חום,קורנפלור,עמילן,פירורי לחם,שוקולד מריר,שוקולד צ׳יפס,סוכריות לקישוט,ג׳לטין,קמח תופח,קמח מלא,קמח כוסמין,פודינג אינסטנט',
+  'חד״פ ואירוח': 'חד פעמי,חד פעמיות,חד״פ,חד"פ,צלחות,כוסות,סכו״ם,סכו"ם,סכום,מזלגות,כפות,כפיות,סכינים,מפיות,מפת שולחן,מפות,קשים,קשיות,נייר אלומיניום,נייר כסף,ניילון נצמד,נייר אפייה,תבניות אלומיניום,תבנית אלומיניום,שקיות אוכל,שקיות סנדוויץ,שקיות הקפאה,קיסמים,שיפודים,פחמים,גפרורים,נרות,מצית,קופסאות אוכל',
+  'חומרי ניקוי': 'סבון כלים,נוזל כלים,אקונומיקה,כביסה,מרכך כביסה,ספוג,ספוגים,נייר סופג,שקיות זבל,שקית זבל,מטליות,טבליות,מסיר שומנים,נוזל רצפה,מגבונים לניקוי,מטהר אוויר,ג׳ל כביסה,אבקת כביסה,מסיר אבנית,כלור,מגב,סמרטוט,מטאטא',
   'טואלטיקה ותינוקות': 'נייר טואלט,שמפו,מרכך שיער,משחת שיניים,מברשת שיניים,דאודורנט,סבון גוף,סבון ידיים,סבון,טיטולים,חיתולים,מגבונים,קרם,תחבושות,גילוח,צמר גפן,ממחטות,טישו,פלסטרים,תרופה,אקמול'
 };
 const KW = Object.entries(KWS).flatMap(([cat, s]) => s.split(',').map(k => [norm(k), cat]));
@@ -59,7 +67,7 @@ const DEFP = [
   ['נייר טואלט', 35, 'חבילה'], ['סבון כלים', 10, 'יח׳'], ['אבקת כביסה', 40, 'יח׳'], ['ג׳ל כביסה', 40, 'יח׳'], ['שמפו', 18, 'יח׳'], ['משחת שיניים', 12, 'יח׳'], ['שקיות זבל', 12, 'חבילה'], ['נייר סופג', 20, 'חבילה'], ['מגבונים', 10, 'חבילה'], ['טיטולים', 60, 'חבילה'], ['פיתות', 9, 'חבילה'], ['לחמניות', 10, 'חבילה'], ['חלה', 12, 'יח׳']
 ].map(([k, p, u]) => [norm(k), p, u]);
 const longest = (name, list) => { const n = norm(name); let best = null; for (const e of list) if (n.includes(e[0]) && (!best || e[0].length > best[0].length)) best = e; return best; };
-const catOf = name => longest(name, KW)?.[1] || 'אחר';
+const catOf = name => catName(longest(name, KW)?.[1] || 'אחר');
 
 const NUMW = { 'חצי': 0.5, 'אחד': 1, 'אחת': 1, 'שני': 2, 'שתי': 2, 'שניים': 2, 'שתיים': 2, 'זוג': 2, 'שלוש': 3, 'שלושה': 3, 'שלושת': 3, 'ארבע': 4, 'ארבעה': 4, 'חמש': 5, 'חמישה': 5, 'שש': 6, 'שישה': 6, 'שבע': 7, 'שבעה': 7, 'שמונה': 8, 'עשר': 10, 'עשרה': 10, 'תריסר': 12 };
 const UNIT_RX = [
@@ -222,7 +230,7 @@ const qtyTxt = (q, u) => `${r2(q)} ${u || 'יח׳'}`;
 const stores = () => D.meta.stores?.list || [];
 const trip = () => D.meta.trip || null;
 function curStoreId() { const t = trip(); return (t && t.active && t.store != null) ? t.store : LS.get('shop.store', ''); }
-function orderFor(storeId) { const s = stores().find(x => x.id === storeId); const o = (s?.order || []).filter(c => CATS.includes(c)); return [...o, ...CATS.filter(c => !o.includes(c))]; }
+function orderFor(storeId) { const s = stores().find(x => x.id === storeId); const all = CATS(), o = [...new Set((s?.order || []).map(c => CAT_ALIAS[c] || c))].filter(c => all.includes(c)); return [...o, ...all.filter(c => !o.includes(c))]; }
 function totals() {
   let est = 0, cart = 0, noPrice = 0, need = 0;
   for (const it of items()) {
@@ -245,9 +253,9 @@ function guess(name, unit) {
   let price = null;
   if (mem && mem.price != null && mem.unit === u) price = mem.price;
   else if (d && d[2] === u) price = d[1];
-  return { cat: mem?.cat || catOf(name), unit: u, price };
+  return { cat: mem?.cat ? catName(mem.cat) : catOf(name), unit: u, price };
 }
-function remember(it) { if (it.price == null) return; const k = pkey(it.name), cur = D.prices[k], v = { name: it.name, price: r2(+it.price), unit: it.unit, cat: it.cat }; if (!cur || canon(cur) !== canon(v)) put('prices', k, v); }
+function remember(it) { const k = pkey(it.name), cur = D.prices[k]; if (it.price == null && !cur && it.cat === catOf(it.name)) return; const v = { name: it.name, price: it.price != null ? r2(+it.price) : (cur?.price ?? null), unit: it.price != null ? it.unit : (cur?.unit ?? it.unit), cat: it.cat }; if (!cur || canon(cur) !== canon(v)) put('prices', k, v); }
 
 /* ---------- actions ---------- */
 function addParts(parts, undo, opts = {}) {
@@ -357,7 +365,7 @@ function toast(text, o = {}) {
   const s = document.createElement('span'); s.textContent = text; el.append(s);
   if (o.undo) { const b = document.createElement('button'); b.type = 'button'; b.textContent = 'ביטול'; b.onclick = () => { o.undo(); el.remove(); }; el.append(b); }
   $('#toasts').append(el);
-  while ($('#toasts').children.length > 3) $('#toasts').firstChild.remove();
+  while ($('#toasts').children.length > 1) $('#toasts').firstChild.remove();
   setTimeout(() => el.remove(), o.ms || (o.undo ? 6000 : 3500));
 }
 
@@ -384,7 +392,7 @@ function renderHead() {
 function chipHtml(c) {
   const exists = !!D.items[c.id];
   const lbl = c.t === 'dup' ? `${c.n} · כבר ברשימה` : (c.q != null && (+c.q !== 1 || (c.u && c.u !== 'יח׳')) ? `${c.n} · ${qtyTxt(c.q, c.u)}` : c.n);
-  return `<button type="button" class="chip ${c.t}" ${exists ? `data-edit="${esc(c.id)}"` : 'disabled'}>${esc(lbl)}</button>`;
+  const cc = D.items[c.id]?.cat; return `<button type="button" class="chip ${c.t}" ${exists ? `data-edit="${esc(c.id)}"` : 'disabled'}>${cc ? `<i class="dot" style="--c:${catColor(cc)}"></i>` : ''}${esc(lbl)}</button>`;
 }
 function sysText(m) {
   if (m.ev === 'start') { const st = stores().find(s => s.id === m.store); return `${m.by === ME.id ? 'יצאת' : nmOther(m.by) + ' בדרך'} לקנות${st ? ' ב' + st.name : ''}`; }
@@ -434,7 +442,7 @@ function rowHtml(it) {
 let doneOpen = false;
 function groupBy(list, order) {
   const g = new Map(order.map(c => [c, []]));
-  for (const it of list) (g.get(CATS.includes(it.cat) ? it.cat : 'אחר') || g.get('אחר')).push(it);
+  for (const it of list) (g.get(catName(it.cat)) || g.get('אחר')).push(it);
   for (const arr of g.values()) arr.sort((a, b) => a.at - b.at);
   return [...g].filter(([, a]) => a.length);
 }
@@ -444,16 +452,16 @@ function renderList() {
   let html = `<div class="sum"><div><div class="big">כ־${fmt(t.left)} ₪</div><small>${t.need} פריטים${t.noPrice ? ` · ${t.noPrice} בלי מחיר` : ''}${last ? ` · קנייה אחרונה: כ־${fmt(last.total)} ₪` : ''}</small></div>
     <button type="button" class="shopbtn" data-act="open-shop">${svg('cart')}<span>${trip()?.active ? 'חזרה לקנייה' : 'התחלת קנייה'}</span></button></div>`;
   if (!need.length && !cart.length) html += `<p class="note">הרשימה ריקה. כתבו בצ'אט מה צריך, או סמנו פריטים ברשימה השבועית.</p>`;
-  for (const [cat, arr] of groupBy(need, CATS)) {
+  for (const [cat, arr] of groupBy(need, CATS())) {
     const sub = arr.reduce((s, it) => s + (it.price != null ? it.price * rem(it) : 0), 0);
-    html += `<div class="cat"><span>${esc(cat)}</span><span>${sub ? 'כ־' + fmt(sub) + ' ₪' : ''}</span></div><div class="card">${arr.map(rowHtml).join('')}</div>`;
+    html += `<div class="cat" style="--c:${catColor(cat)}"><span><i class="dot"></i>${esc(cat)}</span><span>${sub ? 'כ־' + fmt(sub) + ' ₪' : ''}</span></div><div class="card tint" style="--c:${catColor(cat)}">${arr.map(rowHtml).join('')}</div>`;
   }
   if (cart.length) html += `<details class="done" data-done ${doneOpen ? 'open' : ''}><summary><span>בעגלה (${cart.length})</span><span>כ־${fmt(t.cart)} ₪</span></summary><div class="card">${cart.map(it => `<div class="row"><button type="button" class="nm" data-edit="${esc(it.id)}"><b>${esc(it.name)}</b><small>${esc(qtyTxt(it.qty, it.unit))}</small></button><button type="button" class="btn" data-unget="${esc(it.id)}">החזרה לרשימה</button></div>`).join('')}</div></details>`;
   $('#list').innerHTML = html;
 }
 const wsel = new Set(LS.get('shop.wsel', []));
 function renderWeekly() {
-  const ws = all('weekly').sort((a, b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat) || a.at - b.at);
+  const ws = all('weekly').sort((a, b) => a.at - b.at);
   for (const id of [...wsel]) if (!D.weekly[id]) wsel.delete(id);
   if (!ws.length) {
     $('#weekly').innerHTML = `<div class="empty"><h2>הרשימה השבועית</h2><p>רשימת בסיס של מה שקונים כמעט כל שבוע. כתבו למטה, למשל: "חלב, 2 לחם, ביצים, קוטג'". בכל שבוע מסמנים מה צריך ומוסיפים לרשימה בלחיצה.</p></div>`;
@@ -461,8 +469,8 @@ function renderWeekly() {
   }
   const inList = new Set(items().filter(it => rem(it) > 0).map(it => norm(it.name)));
   let html = `<div class="wtools"><button type="button" class="btn" data-act="wall">סימון הכל</button><button type="button" class="btn" data-act="wnone">ניקוי סימון</button><span class="muted">${ws.length} פריטים בבסיס</span></div>`;
-  for (const [cat, arr] of groupBy(ws, CATS)) {
-    html += `<div class="cat"><span>${esc(cat)}</span></div><div class="card">` + arr.map(w => `<div class="wrow">
+  for (const [cat, arr] of groupBy(ws, CATS())) {
+    html += `<div class="cat" style="--c:${catColor(cat)}"><span><i class="dot"></i>${esc(cat)}</span></div><div class="card tint" style="--c:${catColor(cat)}">` + arr.map(w => `<div class="wrow">
       <label><input type="checkbox" data-wsel="${esc(w.id)}" ${wsel.has(w.id) ? 'checked' : ''}><span class="t"><span>${esc(w.name)}</span><small>${esc(qtyTxt(w.qty, w.unit))}${w.price != null ? ` · כ־${fmt(w.price * w.qty)} ₪` : ''}</small></span></label>
       ${inList.has(norm(w.name)) ? '<span class="tag">ברשימה</span>' : ''}
       <button type="button" class="icon" aria-label="עריכה" data-wedit="${esc(w.id)}">${svg('dots')}</button></div>`).join('') + `</div>`;
@@ -492,7 +500,7 @@ function renderShop() {
   let html = qs.map(m => `<div class="qcard"><small>שאלה מ${esc(nm(m.by))}</small><p>${esc(m.text)}</p><div class="opts">${(m.opts || []).map((o, i) => `<button type="button" data-ans="${esc(m.id)}" data-i="${i}">${esc(o)}</button>`).join('')}</div></div>`).join('');
   if (!need.length) html += `<div class="empty"><h2>${got.length ? 'הכל בעגלה' : 'אין מה לקנות'}</h2><p>${got.length ? 'לחצו "סיימתי" כדי לסגור את הקנייה.' : 'הרשימה ריקה.'}</p></div>`;
   for (const [cat, arr] of groupBy(need, order)) {
-    html += `<div class="scat"><span>${esc(cat)}</span><span>${arr.length}</span></div><div class="card">` + arr.map(it => {
+    html += `<div class="scat" style="--c:${catColor(cat)}"><span><i class="dot"></i>${esc(cat)}</span><span>${arr.length}</span></div><div class="card tint" style="--c:${catColor(cat)}">` + arr.map(it => {
       const r = rem(it), sm = [qtyTxt(r, it.unit), it.pick, (+it.got || 0) > 0 ? `נקנו ${r2(it.got)}` : ''].filter(Boolean).join(' · ');
       return `<div class="srow ${fresh.has(it.id) ? 'fresh' : ''}" data-row="${esc(it.id)}"><button type="button" class="tap" data-got="${esc(it.id)}"><span class="box">${svg('check')}</span><span class="sn"><b>${esc(it.name)}</b><small>${esc(sm)}</small></span><span class="sp">${it.price != null ? fmt(it.price * r) + ' ₪' : ''}</span></button><button type="button" class="more" aria-label="אפשרויות" data-sitem="${esc(it.id)}">${svg('dots')}</button></div>`;
     }).join('') + `</div>`;
@@ -529,9 +537,20 @@ function setStore(id) { LS.set('shop.store', id); const tr = trip(); if (tr?.act
 function openSheet(html, bind) { $('#panel').innerHTML = html; $('#sheet').hidden = false; bind?.($('#panel')); const f = $('#panel').querySelector('input,select,button'); f?.focus({ preventScroll: true }); }
 function closeSheet() { $('#sheet').hidden = true; $('#panel').innerHTML = ''; }
 const unitOpts = sel => UNITS.map(u => `<option ${u === sel ? 'selected' : ''}>${u}</option>`).join('');
-const catOpts = sel => CATS.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
+const catOpts = sel => CATS().map(c => `<option ${c === catName(sel) ? 'selected' : ''}>${esc(c)}</option>`).join('') + '<option value="__new">+ קטגוריה חדשה…</option>';
 const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; };
 
+function bindCatSelect(p) {
+  const sel = p.querySelector('#eC'); if (!sel) return;
+  let prev = sel.value;
+  sel.onchange = () => {
+    if (sel.value !== '__new') { prev = sel.value; return; }
+    const n = (prompt('שם הקטגוריה החדשה') || '').trim().slice(0, 30);
+    if (!n) { sel.value = prev; return; }
+    if (!CATS().includes(n)) { const l = catList(), used = new Set(l.map(x => x.c)); const c = PALETTE.find(x => !used.has(x)) || PALETTE[l.length % PALETTE.length]; put('meta', 'cats', { list: [...l.filter(x => x.n !== 'אחר'), { n, c }, l.find(x => x.n === 'אחר')] }); }
+    sel.innerHTML = catOpts(n); prev = n;
+  };
+}
 function editItem(id) {
   const it = D.items[id]; if (!it) return;
   const inW = all('weekly').some(w => norm(w.name) === norm(it.name));
@@ -546,6 +565,7 @@ function editItem(id) {
       const v = { name, qty: q && q > 0 ? q : it.qty, unit: p.querySelector('#eU').value, uset: true, price: pr, cat: p.querySelector('#eC').value, pick: p.querySelector('#eK').value.trim() };
       patch('items', id, v); remember({ ...it, ...v }); closeSheet();
     };
+    bindCatSelect(p);
     p.querySelector('#eW').onclick = () => { put('weekly', gid('w'), { name: it.name, qty: it.qty, unit: it.unit, price: it.price ?? null, cat: it.cat, at: Date.now() }); toast('נוסף לרשימה השבועית'); closeSheet(); };
     p.querySelector('#eD').onclick = () => { const { id: _, ...data } = it; del('items', id); closeSheet(); toast('נמחק', { undo: () => put('items', id, data) }); };
   });
@@ -557,7 +577,8 @@ function editWeekly(id) {
     <div class="grid2"><label class="f">כמות<input id="eQ" inputmode="decimal" value="${esc(r2(w.qty))}"></label><label class="f">יחידה<select id="eU">${unitOpts(w.unit)}</select></label></div>
     <div class="grid2"><label class="f">מחיר משוער ליחידה (₪)<input id="eP" inputmode="decimal" value="${w.price != null ? esc(w.price) : ''}"></label><label class="f">קטגוריה<select id="eC">${catOpts(w.cat)}</select></label></div>
     <div class="btns"><button type="button" class="btn pri wide" id="eS">שמירה</button><button type="button" class="btn del" id="eD">הסרה מהרשימה השבועית</button></div>`, p => {
-    p.querySelector('#eS').onclick = () => { const q = num(p.querySelector('#eQ').value); patch('weekly', id, { name: p.querySelector('#eN').value.trim() || w.name, qty: q && q > 0 ? q : w.qty, unit: p.querySelector('#eU').value, price: num(p.querySelector('#eP').value), cat: p.querySelector('#eC').value }); closeSheet(); };
+    p.querySelector('#eS').onclick = () => { const q = num(p.querySelector('#eQ').value); patch('weekly', id, { name: p.querySelector('#eN').value.trim() || w.name, qty: q && q > 0 ? q : w.qty, unit: p.querySelector('#eU').value, price: num(p.querySelector('#eP').value), cat: p.querySelector('#eC').value }); remember({ ...w, cat: p.querySelector('#eC').value, price: num(p.querySelector('#eP').value) }); closeSheet(); };
+    bindCatSelect(p);
     p.querySelector('#eD').onclick = () => { del('weekly', id); wsel.delete(id); LS.set('shop.wsel', [...wsel]); closeSheet(); };
   });
 }
@@ -591,7 +612,7 @@ function addStoreSheet() {
     <div class="btns"><button type="button" class="btn pri wide" id="sS">שמירה וסידור מחלקות</button></div>`, p => {
     p.querySelector('#sS').onclick = () => {
       const name = p.querySelector('#sN').value.trim(); if (!name) return;
-      const id = gid('s'), list = [...stores(), { id, name, order: [...CATS] }];
+      const id = gid('s'), list = [...stores(), { id, name, order: CATS() }];
       put('meta', 'stores', { list }); setStore(id); orderSheet(id);
     };
   });
@@ -608,6 +629,52 @@ function orderSheet(id) {
     p.querySelector('.olist').onclick = e => { const b = e.target.closest('[data-mv]'); if (!b) return; const i = +b.dataset.mv, j = i + +b.dataset.d; [order[i], order[j]] = [order[j], order[i]]; draw(p); p.querySelector(`[data-mv="${j}"][data-d="${b.dataset.d}"]`)?.focus(); };
     p.querySelector('#oS').onclick = () => { put('meta', 'stores', { list: stores().map(x => x.id === id ? { ...x, order: [...order] } : x) }); closeSheet(); toast('הסדר נשמר'); };
     p.querySelector('#oD').onclick = () => { put('meta', 'stores', { list: stores().filter(x => x.id !== id) }); if (curStoreId() === id) setStore(''); closeSheet(); };
+  });
+}
+function catsSheet() {
+  const rows = catList().map(x => ({ o: x.n, n: x.n, c: x.c }));
+  let open = -1;
+  const draw = p => {
+    p.querySelector('.clist').innerHTML = rows.map((r, i) => {
+      const other = r.o === 'אחר';
+      return `<div class="crow"><button type="button" class="sw" style="--c:${r.c}" data-sw="${i}" aria-label="צבע"></button>
+        <input data-cn="${i}" value="${esc(r.n)}" ${other ? 'disabled' : ''} maxlength="30">
+        <button type="button" aria-label="למעלה" data-mv="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''}>${svg('up')}</button><button type="button" aria-label="למטה" data-mv="${i}" data-d="1" ${i === rows.length - 1 ? 'disabled' : ''}>${svg('down')}</button>
+        <button type="button" class="x" aria-label="מחיקה" data-rm="${i}" ${other ? 'disabled' : ''}>✕</button></div>
+        ${open === i ? `<div class="pal">${PALETTE.map(c => `<button type="button" style="--c:${c}" data-pc="${c}" aria-label="${c}" class="${c === r.c ? 'on' : ''}"></button>`).join('')}</div>` : ''}`;
+    }).join('');
+  };
+  openSheet(`<h2>קטגוריות</h2><p>משנים שם, צבע וסדר (הסדר הרגיל ברשימה), מוסיפים ומוחקים. פריטים מקטגוריה שנמחקה עוברים ל"אחר".</p><div class="clist"></div>
+    <div class="cadd"><input id="cN" placeholder="קטגוריה חדשה, למשל: פארם" maxlength="30"><button type="button" class="btn" id="cA">הוספה</button></div>
+    <div class="err" id="cE"></div>
+    <div class="btns"><button type="button" class="btn pri wide" id="cS">שמירה</button><button type="button" class="btn" id="cR">חזרה לברירת המחדל</button></div>`, p => {
+    draw(p);
+    const list = p.querySelector('.clist');
+    list.oninput = e => { const i = e.target.dataset.cn; if (i != null) rows[+i].n = e.target.value; };
+    list.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.sw != null) { open = open === +b.dataset.sw ? -1 : +b.dataset.sw; draw(p); return; }
+      if (b.dataset.pc) { rows[open].c = b.dataset.pc; open = -1; draw(p); return; }
+      if (b.dataset.mv != null) { const i = +b.dataset.mv, j = i + +b.dataset.d; [rows[i], rows[j]] = [rows[j], rows[i]]; open = -1; draw(p); return; }
+      if (b.dataset.rm != null) { rows.splice(+b.dataset.rm, 1); open = -1; draw(p); }
+    };
+    const add = () => { const n = p.querySelector('#cN').value.trim(); if (!n) return; if (rows.some(r => r.n.trim() === n)) { p.querySelector('#cE').textContent = 'יש כבר קטגוריה בשם הזה'; return; } const used = new Set(rows.map(r => r.c)); const at = rows.findIndex(r => r.o === 'אחר'); rows.splice(at < 0 ? rows.length : at, 0, { o: null, n, c: PALETTE.find(c => !used.has(c)) || PALETTE[rows.length % PALETTE.length] }); p.querySelector('#cN').value = ''; p.querySelector('#cE').textContent = ''; draw(p); };
+    p.querySelector('#cA').onclick = add; p.querySelector('#cN').onkeydown = e => { if (e.key === 'Enter') add(); };
+    p.querySelector('#cR').onclick = () => { rows.splice(0, rows.length, ...DEFCATS.map(x => ({ o: CATS().includes(x.n) ? x.n : null, n: x.n, c: x.c }))); open = -1; draw(p); };
+    p.querySelector('#cS').onclick = () => {
+      const names = rows.map(r => r.n.trim());
+      if (names.some(n => !n)) { p.querySelector('#cE').textContent = 'יש קטגוריה בלי שם'; return; }
+      if (new Set(names).size !== names.length) { p.querySelector('#cE').textContent = 'יש שתי קטגוריות עם אותו שם'; return; }
+      const map = {}, kept = new Set(rows.map(r => r.o).filter(Boolean));
+      rows.forEach((r, i) => { if (r.o && r.o !== names[i]) map[r.o] = names[i]; });
+      for (const o of CATS()) if (!kept.has(o)) map[o] = 'אחר';
+      put('meta', 'cats', { list: rows.map((r, i) => ({ n: names[i], c: r.c })) });
+      if (Object.keys(map).length) {
+        for (const col of ['items', 'weekly', 'prices']) for (const d of all(col)) { const c = CAT_ALIAS[d.cat] || d.cat; if (map[c]) patch(col, d.id, { cat: map[c] }); }
+        if (stores().length) put('meta', 'stores', { list: stores().map(st => ({ ...st, order: (st.order || []).map(c => map[CAT_ALIAS[c] || c] || CAT_ALIAS[c] || c) })) });
+      }
+      closeSheet(); toast('הקטגוריות נשמרו');
+    };
   });
 }
 function confirmFinish() {
@@ -631,6 +698,8 @@ function settingsSheet() {
     <div class="btns"><button type="button" class="btn" id="sMeS">שמירת השם</button></div>
     <hr><h2>בני המשפחה</h2><p>${Object.values(D.members).map(m => esc(m.name)).join(', ') || 'רק אתם בינתיים'}</p>
     <div class="btns"><button type="button" class="btn pri wide" id="sInv">${svg('share')}הזמנת בן/בת משפחה</button><a class="btn" id="sWa" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a></div>
+    <hr><h2>קטגוריות</h2><p class="catdots">${catList().map(x => `<span><i class="dot" style="--c:${x.c}"></i>${esc(x.n)}</span>`).join('')}</p>
+    <div class="btns"><button type="button" class="btn" data-act="cats">עריכת קטגוריות וצבעים</button></div>
     <hr><h2>חנויות</h2><p>לכל חנות סדר מחלקות משלה, כדי שבמצב קנייה הרשימה תהיה בסדר של המעברים.</p>
     <div class="srows">${st.map(s => `<div class="sline"><span>${esc(s.name)}</span><button type="button" class="btn" data-act="order" data-id="${esc(s.id)}">סידור מחלקות</button></div>`).join('') || '<p>עוד לא הוגדרו חנויות.</p>'}</div>
     <div class="btns"><button type="button" class="btn" data-act="add-store">+ הוספת חנות</button></div>
@@ -723,6 +792,7 @@ document.addEventListener('click', e => {
     case 'open-shop': return openShop();
     case 'order': return orderSheet(d.id);
     case 'add-store': return addStoreSheet();
+    case 'cats': return catsSheet();
     case 'wall': all('weekly').forEach(w => wsel.add(w.id)); LS.set('shop.wsel', [...wsel]); return renderWeekly();
     case 'wnone': wsel.clear(); LS.set('shop.wsel', []); return renderWeekly();
     case 'wadd': {
