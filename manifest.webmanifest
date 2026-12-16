@@ -18,7 +18,10 @@
     { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "מצב קנייה", "short_name": "קנייה", "url": "./?go=shop", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "הוספה מהירה", "short_name": "הוספה", "url": "./?go=add", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "רשימת הקניות", "short_name": "רשימה", "url": "./?go=list", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "מצב קנייה", "short_name": "קנייה", "url": "./?go=shop", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "הוצאות החודש", "short_name": "הוצאות", "url": "./?go=spend", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ],
   "share_target": {
     "action": "./",

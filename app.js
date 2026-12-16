@@ -343,6 +343,33 @@ const PLU = { 'חבילה': 'חבילות', 'מארז': 'מארזים', 'מגש'
 const qtyTxt = (q, u) => { u = u || 'יח׳'; const n = r2(q); return `${n} ${n > 1 && PLU[u] ? PLU[u] : u}`; };
 const stores = () => D.meta.stores?.list || [];
 const trip = () => D.meta.trip || null;
+const storeName = () => stores().find(s => s.id === curStoreId())?.name || '';
+const DAY = 864e5;
+// purchase dates of a product (one per day, last 10)
+const addDay = (bt, at) => [...(bt || []).filter(t => Math.abs(t - at) > 20 * 3600e3), at].sort((a, b) => a - b).slice(-10);
+// products that are usually bought about now and are not on the list
+function dueList(max = 8) {
+  const snz = LS.get('shop.snz', {}), now = Date.now(), out = [];
+  for (const [k, p] of Object.entries(D.prices || {})) {
+    const bt = p?.bt; if (!p?.name || !bt || bt.length < 2 || (snz[k] || 0) > now) continue;
+    const gaps = bt.slice(1).map((t, i) => (t - bt[i]) / DAY).filter(g => g >= 1).sort((a, b) => a - b); if (!gaps.length) continue;
+    const every = Math.max(2, gaps[gaps.length >> 1]), since = (now - bt[bt.length - 1]) / DAY;
+    if (since < every * 0.85 || since > every * 5 + 7) continue;
+    const it = findItem(p.name); if (it && rem(it) > 0) continue;
+    out.push({ k, name: p.name, every: Math.round(every), since: Math.floor(since), q: p.lq && p.unit !== 'ק״ג' ? p.lq : null, unit: p.unit, score: since / every });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, max);
+}
+function sugHtml() {
+  const d = dueList(); if (!d.length) return '';
+  return `<div class="sugrow"><span class="lbl">אולי חסר?</span><div class="sc">${d.map(x => `<button type="button" data-due="${esc(x.k)}" title="נקנה בערך כל ${x.every} ימים, לאחרונה לפני ${x.since} ימים">+ ${esc(x.name)}</button>`).join('')}</div><button type="button" class="icon x" data-act="snz" aria-label="להסתיר את ההצעות">✕</button></div>`;
+}
+function addDue(k) {
+  const x = dueList(50).find(d => d.k === k); if (!x) return;
+  const undo = [], chips = addParts([{ name: x.name, qty: x.q, unit: x.unit }], undo);
+  const mid = say('מההצעות: ' + x.name, chips); undo.push(() => del('msgs', mid));
+  toast(`${x.name} נוסף לרשימה`, { undo: () => undo.reverse().forEach(f => f()) });
+}
 function curStoreId() { const t = trip(); return (t && t.active && t.store != null) ? t.store : LS.get('shop.store', ''); }
 function orderFor(storeId) { const s = stores().find(x => x.id === storeId); const all = CATS(), o = [...new Set((s?.order || []).map(c => CAT_ALIAS[c] || c))].filter(c => all.includes(c)); return [...o, ...all.filter(c => !o.includes(c))]; }
 function totals() {
@@ -365,14 +392,16 @@ function findItem(name) {
 function guess(name, unit) {
   const mem = D.prices[pkey(name)], ce = CAT_BY.get(norm(name)), d = ce && ce.price != null ? [ce.n, ce.price, ce.unit] : longest(name, DEFP2);
   const u = unit || (mem?.uset ? mem.unit : null) || d?.[2] || mem?.unit || 'יח׳';
-  let price = null;
-  if (mem && mem.price != null && mem.unit === u) price = mem.price;
+  let price = null; const sp = mem?.sp?.[storeName()];
+  if (sp && sp.u === u && sp.p != null) price = sp.p;
+  else if (mem && mem.price != null && mem.unit === u) price = mem.price;
   else if (d && d[2] === u) price = d[1];
   return { cat: mem?.cat ? catName(mem.cat) : catOf(name), unit: u, price };
 }
-function remember(it, use) {
+function remember(it, use, buy) {
   const k = pkey(it.name), cur = D.prices[k];
-  const v = { name: cur?.name || it.name, price: it.price != null ? r2(+it.price) : (cur?.price ?? null), unit: it.price != null || it.uset ? it.unit : (cur?.unit ?? it.unit), ...((it.uset || cur?.uset) ? { uset: true } : {}), cat: it.cat || cur?.cat || catOf(it.name), uses: (+cur?.uses || 0) + (use ? 1 : 0) };
+  const v = { ...(cur || {}), name: cur?.name || it.name, price: it.price != null ? r2(+it.price) : (cur?.price ?? null), unit: it.price != null || it.uset ? it.unit : (cur?.unit ?? it.unit), ...((it.uset || cur?.uset) ? { uset: true } : {}), cat: it.cat || cur?.cat || catOf(it.name), uses: (+cur?.uses || 0) + (use ? 1 : 0) };
+  if (buy) { v.bt = addDay(cur?.bt, buy.at); if (buy.q > 0) v.lq = r2(buy.q); }
   if (!cur || canon(cur) !== canon(v)) put('prices', k, v);
 }
 
@@ -537,9 +566,10 @@ function toast(text, o = {}) {
   const el = document.createElement('div'); el.className = 'toast';
   const s = document.createElement('span'); s.textContent = text; el.append(s);
   if (o.undo) { const b = document.createElement('button'); b.type = 'button'; b.textContent = 'ביטול'; b.onclick = () => { o.undo(); el.remove(); }; el.append(b); }
+  if (o.act) { const b = document.createElement('button'); b.type = 'button'; b.textContent = o.act.label; b.onclick = () => { el.remove(); o.act.fn(); }; el.append(b); }
   $('#toasts').append(el);
   while ($('#toasts').children.length > 1) $('#toasts').firstChild.remove();
-  setTimeout(() => el.remove(), o.ms || (o.undo ? 6000 : 3500));
+  setTimeout(() => el.remove(), o.ms || (o.undo || o.act ? 6000 : 3500));
 }
 
 /* ---------- rendering ---------- */
@@ -623,7 +653,9 @@ function renderList() {
   const t = totals(), need = items().filter(it => rem(it) > 0), cart = items().filter(it => rem(it) <= 0);
   const last = all('trips').sort((a, b) => b.at - a.at)[0];
   let html = need.length || cart.length ? `<div class="sum"><b class="big">כ־${fmt(t.left)} ₪</b><small>${t.need} פריטים${t.noPrice ? ` · ${t.noPrice} בלי מחיר` : ''}</small>
+    <button type="button" class="mini" data-act="spend" aria-label="הוצאות החודש">📊</button>
     ${need.length ? `<button type="button" class="mini" data-act="lsave" aria-label="שמירת הרשימה בשם">💾 שמירה</button>` : ''}</div>` : '';
+  html += sugHtml();
   if (!need.length && !cart.length) html += `<p class="note">הרשימה ריקה. כתבו בצ'אט מה צריך, או סמנו פריטים ברשימה השבועית.</p>`;
   for (const [cat, arr] of groupBy(need, CATS())) {
     const sub = arr.reduce((s, it) => s + (it.price != null ? it.price * rem(it) : 0), 0);
@@ -729,7 +761,7 @@ function renderShop() {
   $('#shSub').textContent = s ? s.name : 'בחרו חנות כדי לסדר לפי המחלקות שלה';
   const need = items().filter(it => rem(it) > 0), got = items().filter(it => (+it.got || 0) > 0);
   const qs = all('msgs').filter(m => m.kind === 'q' && !m.ans && m.at > Date.now() - 6 * 3600e3).sort((a, b) => a.at - b.at);
-  let html = qs.map(m => `<div class="qcard"><small>שאלה מ${esc(nm(m.by))}</small><p>${esc(m.text)}</p><div class="opts">${(m.opts || []).map((o, i) => `<button type="button" data-ans="${esc(m.id)}" data-i="${i}">${esc(o)}</button>`).join('')}</div></div>`).join('');
+  let html = sugHtml() + qs.map(m => `<div class="qcard"><small>שאלה מ${esc(nm(m.by))}</small><p>${esc(m.text)}</p><div class="opts">${(m.opts || []).map((o, i) => `<button type="button" data-ans="${esc(m.id)}" data-i="${i}">${esc(o)}</button>`).join('')}</div></div>`).join('');
   if (!need.length) html += `<div class="empty"><h2>${got.length ? 'הכל בעגלה' : 'אין מה לקנות'}</h2><p>${got.length ? 'לחצו "סיימתי" כדי לסגור את הקנייה.' : 'הרשימה ריקה.'}</p></div>`;
   for (const [cat, arr] of groupBy(need, order)) {
     html += `<div class="scat" style="--c:${catColor(cat)}"><span><i class="dot"></i>${esc(cat)}</span><span>${arr.length}</span></div><div class="card tint" style="--c:${catColor(cat)}">` + arr.map(it => {
@@ -753,15 +785,16 @@ function finishTrip() {
   const got = items().filter(it => (+it.got || 0) > 0);
   const total = got.reduce((s, it) => s + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
   const tr = trip(), stName = stores().find(s => s.id === tr?.store)?.name || '';
+  const now = Date.now(), tid = gid('t');
   for (const it of got) {
-    remember(it);
+    remember(it, false, { at: now, q: Math.min(+it.got, +it.qty) });
     if (+it.got >= +it.qty) del('items', it.id); else patch('items', it.id, { qty: r2(+it.qty - +it.got), got: 0 });
   }
-  put('trips', gid('t'), { at: Date.now(), by: ME.id, store: stName, total: r2(total), count: got.length });
+  put('trips', tid, { at: now, by: ME.id, store: stName, total: r2(total), count: got.length, items: got.slice(0, 150).map(it => ({ n: it.name, q: r2(Math.min(+it.got, +it.qty)), u: it.unit, p: it.price ?? null, c: catName(it.cat) })) });
   put('meta', 'trip', { active: false, by: ME.id, end: Date.now(), store: tr?.store ?? '' });
   sys('end', { count: got.length, total: r2(total) });
   try { wakeLock?.release(); } catch {}
-  hideShop(); closeSheet(); toast(`הקנייה נשמרה: כ־${fmt(total)} ₪`);
+  hideShop(); closeSheet(); toast(`הקנייה נשמרה: כ־${fmt(total)} ₪ · החודש: כ־${fmt(monthSum())} ₪`, { act: { label: '📷 צילום קבלה', fn: () => receiptPick(tid) }, ms: 10000 });
 }
 function setStore(id) { LS.set('shop.store', id); const tr = trip(); if (tr?.active) patch('meta', 'trip', { store: id }); renderShop(); }
 
@@ -1033,10 +1066,126 @@ async function scanPhoto(file) {
     };
   });
 }
+/* ---------- receipts ---------- */
+const amt = t => +(t.real ?? t.total) || 0;
+function monthSum(d = new Date()) { const a = +new Date(d.getFullYear(), d.getMonth(), 1), b = +new Date(d.getFullYear(), d.getMonth() + 1, 1); return all('trips').filter(t => t.at >= a && t.at < b).reduce((s, t) => s + amt(t), 0); }
+const rcIn = document.createElement('input'); rcIn.type = 'file'; rcIn.accept = 'image/*'; rcIn.hidden = true; document.body.append(rcIn);
+let rcTrip = null;
+rcIn.onchange = () => { const f = rcIn.files?.[0]; rcIn.value = ''; if (f) receiptPhoto(f, rcTrip); };
+function receiptPick(tripId) { rcTrip = tripId || null; rcIn.click(); }
+function scanFail(r, what) {
+  if (r.error === 'no_key' || r.error === 'bad_key') { aiKeySheet(); return true; }
+  if (r.error) { openSheet(`<h2>לא הצלחתי לקרוא</h2><p>${esc(SCAN_ERR[r.error] || (r.error === 'offline' ? 'אין חיבור לאינטרנט.' : `משהו השתבש. נסו שוב, אולי עם תמונה ברורה יותר של ${what}.`))}</p><div class="btns"><button type="button" class="btn" id="xC">סגירה</button></div>`, p => { p.querySelector('#xC').onclick = closeSheet; }); return true; }
+  return false;
+}
+async function receiptPhoto(file, tripId) {
+  if (!file || !H) return;
+  openSheet(`<h2>קורא את הקבלה…</h2><p>זה לוקח כמה שניות.</p><div class="spin" aria-hidden="true"></div>`);
+  let r;
+  try {
+    const image = await shrinkImage(file, 2200);
+    const known = [...new Set([...products().map(x => x.name), ...items().map(x => x.name)])].slice(0, 400);
+    r = await scanApi({ action: 'receipt', image, mime: 'image/jpeg', known });
+  } catch { r = { error: navigator.onLine ? 'failed' : 'offline' }; }
+  if ($('#sheet').hidden || scanFail(r, 'הקבלה')) return;
+  const lines = (r.lines || []).filter(x => x && x.product);
+  if (!lines.length) { openSheet(`<h2>לא מצאתי פריטים בקבלה</h2><p>נסו לצלם שוב, ישר ובאור טוב. קבלה ארוכה אפשר לצלם בשני חלקים.</p><div class="btns"><button type="button" class="btn" id="xC">סגירה</button></div>`, p => { p.querySelector('#xC').onclick = closeSheet; }); return; }
+  const tr = tripId && D.trips[tripId], st = stores(), rs = String(r.store || '').trim();
+  const match = st.find(x => rs && (norm(rs).includes(norm(x.name)) || norm(x.name).includes(norm(rs))));
+  const defStore = tr?.store || match?.name || '';
+  const dt = Date.parse(r.date || ''), at = tr ? tr.at : (dt && dt < Date.now() + DAY && dt > Date.now() - 90 * DAY ? dt + 12 * 3600e3 : Date.now());
+  const sumLines = lines.reduce((s, x) => s + (+x.line_total || 0), 0), total = r.total ?? r2(sumLines);
+  const up = x => x.unit_price ?? (x.line_total != null && x.qty ? r2(x.line_total / x.qty) : null);
+  const opts = [...st.map(x => x.name), ...(rs && !match ? [rs] : [])];
+  openSheet(`<h2>קבלה: ${lines.length} פריטים</h2>
+    <p>${new Date(at).toLocaleDateString('he-IL')} · שולם ${fmt(total)} ₪</p>
+    <label class="f">חנות<select id="rS">${opts.map(n => `<option ${n === defStore || (!defStore && n === rs) ? 'selected' : ''} value="${esc(n)}">${esc(n)}${n === rs && !match ? ' (חנות חדשה)' : ''}</option>`).join('')}<option value="" ${!defStore && !rs ? 'selected' : ''}>בלי חנות</option></select></label>
+    <p class="muted">המחיר של כל מוצר מסומן יתעדכן לפי הקבלה. אפשר לתקן שם של מוצר.</p>
+    <div class="card blist">${lines.map((x, i) => { const old = D.prices[pkey(x.product)], u = up(x); return `<div class="rrow"><input type="checkbox" data-k="${i}" ${u != null ? 'checked' : ''} aria-label="לעדכן"><span class="rn"><input class="sn2" data-n="${i}" value="${esc(x.product)}" aria-label="שם המוצר"><small>${esc(x.text)} · ${esc(qtyTxt(x.qty, x.unit))}${u != null ? ` · ${fmt(u)} ₪${x.unit === 'ק״ג' ? ' לק״ג' : ''}` : ''}${old?.price != null && u != null && old.unit === x.unit && Math.abs(old.price - u) >= 0.1 ? ` (היה ${fmt(old.price)})` : ''}</small></span><b>${x.line_total != null ? fmt(x.line_total) + ' ₪' : ''}</b></div>`; }).join('')}</div>
+    ${(r.unreadable || []).length ? `<p class="muted">לא הצלחתי לקרוא: ${esc(r.unreadable.join(' · '))}</p>` : ''}
+    <div class="btns"><button type="button" class="btn pri wide" id="rA">שמירת המחירים</button><button type="button" class="btn" id="xC">ביטול</button></div>`, p => {
+    p.querySelector('#xC').onclick = closeSheet;
+    p.querySelector('#rA').onclick = () => {
+      const sn = p.querySelector('#rS').value;
+      if (sn && !stores().some(x => x.name === sn)) put('meta', 'stores', { list: [...stores(), { id: gid('s'), name: sn, order: CATS() }] });
+      const got = []; let n = 0;
+      lines.forEach((x, i) => {
+        const name = p.querySelector(`[data-n="${i}"]`).value.trim(); if (!name) return;
+        const u = up(x); got.push({ n: name, q: x.qty, u: x.unit, p: u, c: catName(D.prices[pkey(name)]?.cat || catOf(name)) });
+        if (!p.querySelector(`[data-k="${i}"]`).checked || u == null) return;
+        const k = pkey(name), cur = D.prices[k], keepUnit = cur?.uset && cur.unit !== x.unit;
+        const v = { ...(cur || {}), name: cur?.name || name, cat: cur?.cat || catOf(name), uses: +cur?.uses || 0, bt: addDay(cur?.bt, at), ...(keepUnit ? {} : { price: u, unit: x.unit }), ...(x.unit !== 'ק״ג' ? { lq: x.qty } : {}) };
+        if (sn) v.sp = { ...(cur?.sp || {}), [sn]: { p: u, u: x.unit, at } };
+        put('prices', k, v); n++;
+        if (!keepUnit) for (const it of items()) if (rem(it) > 0 && it.unit === x.unit && pkey(it.name) === k && it.price !== u) patch('items', it.id, { price: u });
+      });
+      const near = tr ? tripId : all('trips').find(t => !t.rcpt && Math.abs(t.at - at) < 18 * 3600e3)?.id;
+      if (near) patch('trips', near, { real: r2(total), rcpt: true, ...(sn ? { store: sn } : {}), ...(!(D.trips[near].items || []).length ? { items: got.slice(0, 150), count: got.length } : {}) });
+      else put('trips', gid('t'), { at, by: ME.id, store: sn, total: r2(total), real: r2(total), rcpt: true, count: got.length, items: got.slice(0, 150) });
+      closeSheet(); toast(`עודכנו מחירים של ${n} מוצרים${sn ? ' ב' + sn : ''}`);
+    };
+  });
+}
+/* ---------- monthly spending ---------- */
+const HEB_M = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+function spendSheet(off = 0) {
+  const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth() + off, 1), m1 = new Date(m0.getFullYear(), m0.getMonth() + 1, 1);
+  const T = all('trips'), inM = (a, b) => T.filter(t => t.at >= +a && t.at < +b).sort((x, y) => y.at - x.at);
+  const cur = inM(m0, m1), prev = inM(new Date(m0.getFullYear(), m0.getMonth() - 1, 1), m0);
+  const sum = cur.reduce((s, t) => s + amt(t), 0), psum = prev.reduce((s, t) => s + amt(t), 0);
+  const months = [...Array(6)].map((_, i) => { const a = new Date(m0.getFullYear(), m0.getMonth() - 5 + i, 1), b = new Date(a.getFullYear(), a.getMonth() + 1, 1); return { l: HEB_M[a.getMonth()], v: inM(a, b).reduce((s, t) => s + amt(t), 0), off: off - 5 + i }; });
+  const mmax = Math.max(1, ...months.map(m => m.v));
+  const byCat = new Map(), byStore = new Map();
+  for (const t of cur) {
+    let known = 0;
+    for (const x of t.items || []) if (x.p != null) { const c = catName(x.c || catOf(x.n)), v = x.p * (x.q || 1); byCat.set(c, (byCat.get(c) || 0) + v); known += v; }
+    const rest = amt(t) - known; if (rest > 1) byCat.set('ללא פירוט', (byCat.get('ללא פירוט') || 0) + rest);
+    const sn = t.store || 'לא צוינה חנות'; byStore.set(sn, (byStore.get(sn) || 0) + amt(t));
+  }
+  const bars = (m, color) => { const arr = [...m].sort((a, b) => b[1] - a[1]), mx = Math.max(1, ...arr.map(x => x[1])); return arr.map(([k, v]) => `<div class="bar"><span class="bl">${color ? `<i class="dot" style="--c:${k === 'ללא פירוט' ? '#9aa39e' : catColor(k)}"></i>` : ''}${esc(k)}</span><span class="bt"><i style="width:${Math.max(2, v / mx * 100)}%"></i></span><b>${fmt(v)} ₪</b></div>`).join(''); };
+  const diff = psum > 0 && off > -60 ? Math.round((sum - psum) / psum * 100) : null;
+  openSheet(`<div class="mnav"><button type="button" class="icon" id="mP" aria-label="החודש הקודם"><span class="chev r">${svg('down')}</span></button><h2>${HEB_M[m0.getMonth()]} ${m0.getFullYear()}</h2><button type="button" class="icon" id="mN" aria-label="החודש הבא" ${off >= 0 ? 'disabled' : ''}><span class="chev l">${svg('down')}</span></button></div>
+    <div class="hero"><b>${fmt(sum)} ₪</b><small>${cur.length > 1 ? `${cur.length} קניות · ממוצע ${fmt(sum / cur.length)} ₪ לקנייה` : cur.length ? 'קנייה אחת' : 'אין קניות בחודש הזה'}${diff != null && cur.length ? ` · ${diff === 0 ? 'כמו' : diff > 0 ? `${diff}% יותר מ` : `${-diff}% פחות מ`}${HEB_M[(m0.getMonth() + 11) % 12]}` : ''}</small></div>
+    <div class="mcols" role="img" aria-label="הוצאות בחצי השנה האחרונה">${months.map(m => `<button type="button" class="mc ${m.off === off ? 'on' : ''}" data-off="${m.off}" ${m.off > 0 ? 'disabled' : ''} title="${m.l}: ${fmt(m.v)} ₪"><span class="mv">${m.v ? fmt(m.v) : ''}</span><span class="mb"><i style="height:${m.v ? Math.max(3, m.v / mmax * 100) : 0}%"></i></span><span class="ml">${m.l.slice(0, 3)}</span></button>`).join('')}</div>
+    ${byCat.size ? `<h3>לפי קטגוריה</h3><div class="bars">${bars(byCat, true)}</div><p class="muted">לפי המחירים של הפריטים שסומנו בקנייה או נקראו מהקבלה.</p>` : ''}
+    ${byStore.size > 1 || (byStore.size === 1 && !byStore.has('לא צוינה חנות')) ? `<h3>לפי חנות</h3><div class="bars">${bars(byStore)}</div>` : ''}
+    ${cur.length ? `<h3>הקניות</h3><div class="card tlist">${cur.map(t => `<div class="trow"><span><b>${new Date(t.at).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' })}${t.store ? ' · ' + esc(t.store) : ''}</b><small>${esc(nm(t.by))} · ${t.count || 0} פריטים${t.rcpt ? ' · לפי קבלה ✓' : ' · הערכה'}</small></span><b>${fmt(amt(t))} ₪</b>${t.rcpt ? '' : `<button type="button" class="btn" data-rc="${esc(t.id)}">📷 קבלה</button>`}</div>`).join('')}</div>` : ''}
+    <div class="btns"><button type="button" class="btn pri wide" id="mR">📷 צילום קבלה</button><button type="button" class="btn" id="xC">סגירה</button></div>`, p => {
+    p.querySelector('#xC').onclick = closeSheet;
+    p.querySelector('#mP').onclick = () => spendSheet(off - 1);
+    p.querySelector('#mN').onclick = () => off < 0 && spendSheet(off + 1);
+    p.querySelectorAll('[data-off]').forEach(b => b.onclick = () => spendSheet(+b.dataset.off));
+    p.querySelector('#mR').onclick = () => receiptPick(null);
+    p.querySelectorAll('[data-rc]').forEach(b => b.onclick = () => receiptPick(b.dataset.rc));
+  });
+}
+/* ---------- quick add (home-screen shortcut) ---------- */
+function quickAdd() {
+  const inList = n => { const it = findItem(n); return it && rem(it) > 0; };
+  const due = dueList(10), ds = new Set(due.map(d => norm(d.name)));
+  const top = products().filter(x => !ds.has(norm(x.name)) && !inList(x.name)).sort((a, b) => ((b.uses || 0) + 2 * (b.bt?.length || 0)) - ((a.uses || 0) + 2 * (a.bt?.length || 0))).slice(0, 18);
+  const chip = (n, q, u) => `<button type="button" data-qn="${esc(n)}" data-qq="${q ?? ''}" data-qu="${esc(u || '')}">+ ${esc(n)}</button>`;
+  openSheet(`<h2>מה צריך?</h2>
+    <div class="qa"><input id="qT" placeholder="חלב, 2 לחם, ביצים" enterkeyhint="send" autocomplete="off"><button type="button" class="btn pri" id="qS">הוספה</button></div>
+    <div class="st ok" id="qOk" hidden></div>
+    ${due.length ? `<h3>אולי חסר</h3><div class="chips2">${due.map(x => chip(x.name, x.q, x.unit)).join('')}</div>` : ''}
+    ${top.length ? `<h3>קונים הרבה</h3><div class="chips2">${top.map(x => chip(x.name, null, x.uset ? x.unit : null)).join('')}</div>` : ''}
+    <div class="btns"><button type="button" class="btn wide" id="qL">לרשימת הקניות</button></div>`, p => {
+    const ok = t => { const e = p.querySelector('#qOk'); e.hidden = false; e.textContent = '✓ ' + t; };
+    const go = () => { const v = p.querySelector('#qT').value.trim(); if (!v) return; handleText(v); p.querySelector('#qT').value = ''; ok('נוסף: ' + v); };
+    p.querySelector('#qS').onclick = go; p.querySelector('#qT').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    p.querySelectorAll('[data-qn]').forEach(b => b.onclick = () => {
+      const undo = [], n = b.dataset.qn, chips = addParts([{ name: n, qty: b.dataset.qq ? +b.dataset.qq : null, unit: b.dataset.qu || null }], undo);
+      say('הוספה מהירה: ' + n, chips); b.disabled = true; b.textContent = '✓ ' + n; ok('נוסף: ' + n);
+    });
+    p.querySelector('#qL').onclick = () => { closeSheet(); setTab('list'); };
+    setTimeout(() => p.querySelector('#qT').focus(), 50);
+  });
+}
 function confirmFinish() {
   const got = items().filter(it => (+it.got || 0) > 0), left = items().filter(it => rem(it) > 0).length;
   const total = got.reduce((s, it) => s + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
-  openSheet(`<h2>לסיים את הקנייה?</h2><p>נקנו ${got.length} פריטים בכ־${fmt(total)} ₪.${left ? ` ${left} פריטים שלא נקנו יישארו ברשימה.` : ''}</p>
+  openSheet(`<h2>לסיים את הקנייה?</h2><p>נקנו ${got.length} פריטים בכ־${fmt(total)} ₪.${left ? ` ${left} פריטים שלא נקנו יישארו ברשימה.` : ''}</p><p class="muted">אחרי הסיום אפשר לצלם את הקבלה, והמחירים יתעדכנו לפי מה ששילמתם.</p>
     <div class="btns"><button type="button" class="btn pri wide" id="fY">סיום ושמירה</button><button type="button" class="btn" id="fN">עוד לא</button></div>`, p => {
     p.querySelector('#fY').onclick = finishTrip; p.querySelector('#fN').onclick = closeSheet;
   });
@@ -1054,6 +1203,8 @@ function settingsSheet() {
     <div class="btns"><button type="button" class="btn" id="sMeS">שמירת השם</button></div>
     <hr><h2>בני המשפחה</h2><p>${Object.values(D.members).map(m => esc(m.name)).join(', ') || 'רק אתם בינתיים'}</p>
     <div class="btns"><button type="button" class="btn pri wide" id="sInv">${svg('share')}הזמנת בן/בת משפחה</button><a class="btn" id="sWa" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a></div>
+    <hr><h2>הוצאות</h2><p>החודש: כ־${fmt(monthSum())} ₪. אפשר לצלם קבלה כדי לעדכן מחירים אמיתיים.</p>
+    <div class="btns"><button type="button" class="btn" data-act="spend">הוצאות לפי חודש</button></div>
     <hr><h2>גודל הטקסט</h2><div class="btns fsbtns">${[['', 'רגיל'], ['l', 'גדול'], ['xl', 'גדול מאוד']].map(([v, l]) => `<button type="button" class="btn ${(LS.get('shop.fs', '') === v) ? 'on' : ''}" data-fs="${v}">${l}</button>`).join('')}</div>
     <hr><h2>צילום פתקים</h2><p>מצלמים רשימה בכתב יד והיא נכנסת לרשימה.</p>
     <div class="btns"><button type="button" class="btn" data-act="aikey">הגדרת צילום פתקים</button></div>
@@ -1139,6 +1290,8 @@ function setTab(t) {
   render();
 }
 document.addEventListener('click', e => {
+  const du = e.target.closest?.('[data-due]');
+  if (du) { addDue(du.dataset.due); return; }
   const ls = e.target.closest?.('[data-lsel]');
   if (ls) { curL = ls.dataset.lsel; LS.set('shop.curL', curL); setPh(); renderLists(); return; }
   const lr = e.target.closest?.('[data-lrm]');
@@ -1166,6 +1319,8 @@ document.addEventListener('click', e => {
     case 'wall': all('weekly').forEach(w => wsel.add(w.id)); LS.set('shop.wsel', [...wsel]); return renderLists();
     case 'wnone': wsel.clear(); LS.set('shop.wsel', []); return renderLists();
     case 'lnew': return saveListSheet(false);
+    case 'spend': return spendSheet(0);
+    case 'snz': { const snz = LS.get('shop.snz', {}), now = Date.now(); for (const [k, v] of Object.entries(snz)) if (v < now) delete snz[k]; for (const d of dueList(50)) snz[d.k] = now + Math.max(2, d.every * 0.5) * DAY; LS.set('shop.snz', snz); return render(); }
     case 'lsave': return saveListSheet(true);
     case 'lren': { const l = curList(); if (!l) return; const n = (prompt('שם חדש לרשימה', l.name) || '').trim().slice(0, 30); if (n && n !== l.name) { patch('lists', l.id, { name: n }); setPh(); } return; }
     case 'ldel': { const l = curList(); if (!l) return; const { id, ...data } = l; del('lists', id); curL = 'weekly'; LS.set('shop.curL', curL); setPh(); toast(`הרשימה "${l.name}" נמחקה`, { undo: () => { put('lists', id, data); curL = id; LS.set('shop.curL', id); setPh(); } }); return; }
@@ -1253,7 +1408,11 @@ function start() {
   setTimeout(() => { if (!loaded) $('#sub').textContent = 'אין חיבור. מוצגת הרשימה השמורה.'; }, 10000);
   const shared = new URLSearchParams(location.search).get('text') || new URLSearchParams(location.search).get('title');
   if (shared) { txt.value = shared; grow(); setTab('chat'); history.replaceState(null, '', location.pathname); }
-  if (new URLSearchParams(location.search).get('go') === 'shop') { history.replaceState(null, '', location.pathname); openShop(); }
+  const go = new URLSearchParams(location.search).get('go');
+  if (go) {
+    history.replaceState(null, '', location.pathname);
+    if (go === 'shop') openShop(); else if (go === 'add') { setTab('list'); quickAdd(); } else if (go === 'list') setTab('list'); else if (go === 'spend') { setTab('list'); spendSheet(0); }
+  }
 }
 syncBtns();
 if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});

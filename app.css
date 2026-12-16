@@ -296,3 +296,56 @@ header .shopbtn{font-size:calc(15px*min(var(--fs),1.15));padding:0 14px 0 12px;f
 #shOf{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .shadd{padding:6px 10px}
 .shadd input{height:42px}
+
+/* suggestions: usually bought about now */
+.sugrow{display:flex;align-items:center;gap:6px;margin:0 0 8px;padding:4px 6px 4px 10px;background:var(--paper);border-radius:14px;border-inline-start:4px solid var(--acc)}
+.sugrow .lbl{flex:none;font-weight:600;font-size:calc(14px*min(var(--fs),1.15));color:var(--acc)}
+.sugrow .sc{flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px 0}
+.sugrow .sc::-webkit-scrollbar{display:none}
+.sugrow .sc button{flex:none;min-height:36px;padding:0 12px;border-radius:999px;background:var(--bg);font:inherit;color:inherit;white-space:nowrap;font-size:calc(15px*min(var(--fs),1.2))}
+.sugrow .x{flex:none;width:34px;height:34px;color:var(--mut,#7a857f)}
+.shbody .sugrow{margin-top:8px}
+/* receipt review */
+.rrow{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line)}
+.rrow:last-child{border-bottom:0}
+.rrow input[type=checkbox]{width:22px;height:22px;flex:none;accent-color:var(--brand2)}
+.rrow .rn{flex:1;min-width:0;display:flex;flex-direction:column}
+.rrow .rn input{border:0;background:transparent;font:inherit;font-weight:600;padding:2px 0;color:inherit;width:100%}
+.rrow small{color:var(--mut,#7a857f);font-size:calc(12.5px*min(var(--fs),1.15))}
+.rrow b{flex:none;font-size:calc(14px*min(var(--fs),1.15))}
+/* monthly spending */
+.mnav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mnav h2{margin:0;flex:1;text-align:center}
+.mnav .icon{width:44px;height:44px;font-size:28px;border-radius:50%;background:var(--bg)}
+.mnav .icon:disabled{opacity:.3}
+.hero{text-align:center;margin:8px 0 12px}
+.hero b{display:block;font-size:calc(34px*min(var(--fs),1.15));line-height:1.1}
+.hero small{color:var(--mut,#7a857f)}
+.mcols{display:flex;gap:6px;align-items:stretch;height:128px;margin:4px 0 6px}
+.mc{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:0;padding:0;font:inherit;color:inherit;min-width:0}
+.mc .mv{font-size:11px;color:var(--mut,#7a857f);height:14px;white-space:nowrap}
+.mc .mb{flex:1;width:100%;max-width:34px;display:flex;align-items:flex-end}
+.mc .mb i{display:block;width:100%;background:color-mix(in srgb,var(--brand2) 45%,transparent);border-radius:4px 4px 0 0}
+.mc.on .mb i{background:var(--brand2)}
+.mc.on .mv,.mc.on .ml{color:inherit;font-weight:700}
+.mc .ml{font-size:12px}
+.bars{display:flex;flex-direction:column;gap:6px;margin:4px 0 6px}
+.bar{display:grid;grid-template-columns:minmax(0,9.5em) 1fr auto;align-items:center;gap:8px;font-size:calc(14px*min(var(--fs),1.15))}
+.bar .bl{display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .bt{height:12px;background:var(--bg);border-radius:4px;overflow:hidden}
+.bar .bt i{display:block;height:100%;background:var(--brand2);border-radius:4px}
+.bar b{font-weight:600;white-space:nowrap}
+.tlist .trow{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.tlist .trow:last-child{border-bottom:0}
+.trow>span{flex:1;min-width:0;display:flex;flex-direction:column}
+.trow small{color:var(--mut,#7a857f);font-size:calc(12.5px*min(var(--fs),1.15))}
+.trow .btn{height:34px;padding:0 10px;flex:none}
+/* quick add */
+.qa{display:flex;gap:8px}
+.qa input{flex:1;min-width:0;height:48px;border-radius:24px;border:1px solid var(--line);padding:0 16px;font:inherit;background:var(--paper)}
+.qa .btn{height:48px}
+.chips2{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.chips2 button{min-height:40px;padding:0 14px;border-radius:999px;background:var(--bg);font:inherit;color:inherit}
+.chips2 button:disabled{background:color-mix(in srgb,var(--brand2) 18%,var(--bg));color:var(--brand2);font-weight:600}
+#panel h3{margin:14px 0 4px;font-size:calc(15px*min(var(--fs),1.15))}
+.mnav .icon{display:grid;place-items:center}.chev{display:grid;place-items:center}.chev svg{width:22px;height:22px}.chev.r{transform:rotate(-90deg)}.chev.l{transform:rotate(90deg)}
