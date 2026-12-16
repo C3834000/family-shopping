@@ -240,3 +240,8 @@ html[data-fs="l"]{--fs:1.3}
 html[data-fs="xl"]{--fs:1.45}
 .fsbtns .btn.on{background:var(--brand2);color:#fff}
 #txt::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.steps{margin:6px 0 12px;padding-inline-start:22px;line-height:1.55}
+.steps li{margin-bottom:6px}
+.steps a{color:var(--brand2);font-weight:600}
+.st{padding:10px 12px;border-radius:10px;background:light-dark(#0000000a,#ffffff12);margin:6px 0 4px;font-weight:600}
+.st.ok{color:var(--brand2)}

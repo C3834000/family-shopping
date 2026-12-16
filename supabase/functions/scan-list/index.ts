@@ -1,5 +1,5 @@
 // Reads a photo of a shopping list (handwritten or printed) and returns items.
-// Needs the secret ANTHROPIC_API_KEY on the Supabase project (Edge Functions > Secrets).
+// Uses the family list's own Claude API key (saved from the app), or ANTHROPIC_API_KEY set on the project.
 import Anthropic from "npm:@anthropic-ai/sdk";
 
 const UNITS = ["יח׳", "ק״ג", "גרם", "ליטר", "חבילה", "מארז", "תבנית", "שישייה", "בקבוק", "פחית", "שקית", "קרטון"];
@@ -46,14 +46,12 @@ const PROMPT = `זו תמונה של רשימת קניות (בדרך כלל בכ
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "method" }, 405);
-  const key = Deno.env.get("ANTHROPIC_API_KEY");
-  if (!key) return json({ error: "no_key" }, 503);
+  const envKey = Deno.env.get("ANTHROPIC_API_KEY") || "";
 
-  let body: { hid?: string; secret?: string; image?: string; mime?: string };
+  let body: { action?: string; hid?: string; secret?: string; image?: string; mime?: string; key?: string };
   try { body = await req.json(); } catch { return json({ error: "bad_request" }, 400); }
-  const { hid, secret, image, mime } = body;
-  if (!hid || !secret || !image || typeof image !== "string") return json({ error: "bad_request" }, 400);
-  if (image.length > 7_000_000) return json({ error: "too_big" }, 413);
+  const { action = "scan", hid, secret, image, mime } = body;
+  if (!hid || !secret) return json({ error: "bad_request" }, 400);
   const media = ["image/jpeg", "image/png", "image/webp"].includes(mime || "") ? mime! : "image/jpeg";
 
   // Only members of a family list (who hold its secret) may use the scanner.
@@ -65,6 +63,33 @@ Deno.serve(async (req) => {
   });
   if (!chk.ok) return json({ error: "bad_household" }, 401);
 
+  // Each family list may store its own Claude API key (set from the app's settings); it is never sent back.
+  const svc = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const svcRpc = async (fn: string, args: unknown) => {
+    const r = await fetch(`${sbUrl}/rest/v1/rpc/${fn}`, { method: "POST", headers: { apikey: svc, Authorization: `Bearer ${svc}`, "Content-Type": "application/json" }, body: JSON.stringify(args) });
+    if (!r.ok) throw new Error(`${fn} ${r.status}`);
+    return r.json();
+  };
+  const ownKey: string = (await svcRpc("shop_ai_key_get", { p_hid: hid })) || "";
+
+  if (action === "status") return json({ enabled: !!(ownKey || envKey), own: !!ownKey });
+  if (action === "setkey") {
+    const k = String(body.key || "").trim();
+    if (!k) { await svcRpc("shop_ai_key_set", { p_hid: hid, p_key: null }); return json({ enabled: !!envKey, own: false }); }
+    if (!/^sk-ant-[A-Za-z0-9_-]{20,280}$/.test(k)) return json({ error: "bad_key" }, 400);
+    try { await new Anthropic({ apiKey: k }).models.list({ limit: 1 }); }
+    catch (e) {
+      if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return json({ error: "bad_key" }, 400);
+      console.error(e); return json({ error: "failed" }, 502);
+    }
+    await svcRpc("shop_ai_key_set", { p_hid: hid, p_key: k });
+    return json({ enabled: true, own: true });
+  }
+
+  const key = ownKey || envKey;
+  if (!key) return json({ error: "no_key" }, 503);
+  if (!image || typeof image !== "string") return json({ error: "bad_request" }, 400);
+  if (image.length > 7_000_000) return json({ error: "too_big" }, 413);
   const client = new Anthropic({ apiKey: key });
   try {
     const res = await client.beta.messages.create({

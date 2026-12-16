@@ -801,18 +801,48 @@ function shrinkImage(file, max = 1600) {
     img.src = url;
   });
 }
-const SCAN_ERR = { no_key: 'קריאת פתקים עוד לא הופעלה. צריך להגדיר מפתח Claude ב־Supabase.', bad_key: 'מפתח ה־Claude שהוגדר לא תקין.', no_credit: 'נגמר הקרדיט בחשבון Claude API.', busy: 'השרת עמוס. נסו שוב בעוד דקה.', too_big: 'התמונה גדולה מדי.', refused: 'לא הצלחתי לקרוא את התמונה הזו.', bad_household: 'הקישור לרשימה לא תקף.' };
+const SCAN_ERR = { no_key: 'קריאת פתקים עוד לא הופעלה. צריך להגדיר פעם אחת מפתח של Claude.', bad_key: 'מפתח ה־Claude שהוגדר לא תקין.', no_credit: 'נגמר הקרדיט בחשבון Claude API.', busy: 'השרת עמוס. נסו שוב בעוד דקה.', too_big: 'התמונה גדולה מדי.', refused: 'לא הצלחתי לקרוא את התמונה הזו.', bad_household: 'הקישור לרשימה לא תקף.' };
+async function scanApi(body) {
+  const res = await fetch(`${API}/functions/v1/scan-list`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ hid: H.hid, secret: H.secret, ...body }) });
+  const r = await res.json().catch(() => ({ error: 'failed' }));
+  if (!res.ok && !r.error) r.error = 'failed';
+  return r;
+}
+function aiKeySheet() {
+  openSheet(`<h2>הפעלת צילום פתקים</h2>
+    <p>קריאת פתק בכתב יד נעשית בעזרת Claude, ודורשת מפתח API (חשבון נפרד מהמנוי לצ׳אט). צילום עולה בערך 10–15 אגורות.</p>
+    <ol class="steps"><li>נכנסים ל־<a href="https://platform.claude.com/settings/billing" target="_blank" rel="noopener">platform.claude.com</a> עם המייל שלכם, ובעמוד Billing טוענים קרדיט (5 דולר מספיקים להרבה צילומים).</li>
+    <li>בעמוד <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">API Keys</a> לוחצים Create Key ומעתיקים את המפתח.</li>
+    <li>מדביקים כאן ושומרים. המפתח נשמר בשרת של הרשימה, ואף אחד לא יכול לראות אותו שוב, גם לא באפליקציה.</li></ol>
+    <div class="st" id="kS">בודק…</div>
+    <label class="f">מפתח API<input id="kK" type="password" autocomplete="off" placeholder="sk-ant-…" dir="ltr"></label>
+    <div class="err" id="kE"></div>
+    <div class="btns"><button type="button" class="btn pri wide" id="kSave">שמירה ובדיקה</button><button type="button" class="btn del" id="kDel" hidden>הסרת המפתח</button></div>`, async p => {
+    const st = p.querySelector('#kS'), err = p.querySelector('#kE'), show = r => { st.textContent = r.enabled ? '✓ צילום פתקים מופעל' : 'עדיין לא מופעל'; st.classList.toggle('ok', !!r.enabled); p.querySelector('#kDel').hidden = !r.own; };
+    const s0 = await scanApi({ action: 'status' }).catch(() => ({ error: 'failed' }));
+    if (s0.error) st.textContent = 'אין חיבור לשרת כרגע'; else show(s0);
+    p.querySelector('#kSave').onclick = async () => {
+      const k = p.querySelector('#kK').value.trim(); err.textContent = '';
+      if (!/^sk-ant-/.test(k)) { err.textContent = 'מפתח של Claude מתחיל ב־sk-ant-'; return; }
+      const b = p.querySelector('#kSave'); b.disabled = true; b.textContent = 'בודק את המפתח…';
+      const r = await scanApi({ action: 'setkey', key: k }).catch(() => ({ error: 'failed' }));
+      b.disabled = false; b.textContent = 'שמירה ובדיקה';
+      if (r.error) { err.textContent = r.error === 'bad_key' ? 'המפתח לא תקין. בדקו שהעתקתם את כולו.' : 'לא הצלחתי לבדוק את המפתח. נסו שוב.'; return; }
+      p.querySelector('#kK').value = ''; show(r); toast('צילום פתקים הופעל 📷');
+    };
+    p.querySelector('#kDel').onclick = async () => { const r = await scanApi({ action: 'setkey', key: '' }).catch(() => ({ error: 'failed' })); if (!r.error) { show(r); toast('המפתח הוסר'); } };
+  });
+}
 async function scanPhoto(file) {
   if (!file || !H) return;
   openSheet(`<h2>קורא את הפתק…</h2><p>זה לוקח כמה שניות.</p><div class="spin" aria-hidden="true"></div>`);
   let r;
   try {
     const image = await shrinkImage(file);
-    const res = await fetch(`${API}/functions/v1/scan-list`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ hid: H.hid, secret: H.secret, image, mime: 'image/jpeg' }) });
-    r = await res.json().catch(() => ({ error: 'failed' }));
-    if (!res.ok && !r.error) r.error = 'failed';
+    r = await scanApi({ image, mime: 'image/jpeg' });
   } catch { r = { error: navigator.onLine ? 'failed' : 'offline' }; }
   if ($('#sheet').hidden) return;
+  if (r.error === 'no_key' || r.error === 'bad_key') return aiKeySheet();
   if (r.error) { openSheet(`<h2>לא הצלחתי לקרוא</h2><p>${esc(SCAN_ERR[r.error] || (r.error === 'offline' ? 'אין חיבור לאינטרנט.' : 'משהו השתבש. נסו שוב, אולי עם תמונה ברורה יותר.'))}</p><div class="btns"><button type="button" class="btn" id="xC">סגירה</button></div>`, p => { p.querySelector('#xC').onclick = closeSheet; }); return; }
   const items = (r.items || []).map(x => ({ name: String(x.name || '').trim(), qty: x.qty > 0 ? +x.qty : null, unit: UNITS.includes(x.unit) ? x.unit : null, note: String(x.note || '').trim() })).filter(x => x.name);
   if (!items.length) { openSheet(`<h2>לא מצאתי פריטים</h2><p>נסו לצלם שוב, קרוב יותר ובאור טוב.</p><div class="btns"><button type="button" class="btn" id="xC">סגירה</button></div>`, p => { p.querySelector('#xC').onclick = closeSheet; }); return; }
@@ -858,6 +888,8 @@ function settingsSheet() {
     <hr><h2>בני המשפחה</h2><p>${Object.values(D.members).map(m => esc(m.name)).join(', ') || 'רק אתם בינתיים'}</p>
     <div class="btns"><button type="button" class="btn pri wide" id="sInv">${svg('share')}הזמנת בן/בת משפחה</button><a class="btn" id="sWa" href="https://wa.me/?text=${encodeURIComponent('הצטרפו לרשימת הקניות של הבית: ' + inviteLink())}" target="_blank" rel="noopener">שליחה בוואטסאפ</a></div>
     <hr><h2>גודל הטקסט</h2><div class="btns fsbtns">${[['', 'רגיל'], ['l', 'גדול'], ['xl', 'גדול מאוד']].map(([v, l]) => `<button type="button" class="btn ${(LS.get('shop.fs', '') === v) ? 'on' : ''}" data-fs="${v}">${l}</button>`).join('')}</div>
+    <hr><h2>צילום פתקים</h2><p>מצלמים רשימה בכתב יד והיא נכנסת לרשימה.</p>
+    <div class="btns"><button type="button" class="btn" data-act="aikey">הגדרת צילום פתקים</button></div>
     <hr><h2>מוצרים</h2><p>${products().length} מוצרים שמורים. כל מוצר חדש שכותבים נשמר לבד.</p>
     <div class="btns"><button type="button" class="btn" data-act="products">המוצרים שלנו</button></div>
     <hr><h2>קטגוריות</h2><p class="catdots">${catList().map(x => `<span><i class="dot" style="--c:${x.c}"></i>${esc(x.n)}</span>`).join('')}</p>
@@ -957,6 +989,7 @@ document.addEventListener('click', e => {
     case 'add-store': return addStoreSheet();
     case 'cats': return catsSheet();
     case 'products': return productsSheet();
+    case 'aikey': return aiKeySheet();
     case 'base': return baseSheet();
     case 'wall': all('weekly').forEach(w => wsel.add(w.id)); LS.set('shop.wsel', [...wsel]); return renderWeekly();
     case 'wnone': wsel.clear(); LS.set('shop.wsel', []); return renderWeekly();
