@@ -279,7 +279,7 @@ async function flush() {
         else await rpc('shop_put', { p_hid: H.hid, p_secret: H.secret, p_col: o.c, p_id: o.i, p_data: o.d, p_merge: o.op === 'patch' });
       } catch (e) {
         if (e.code === '28000') { lostHousehold(); return; }
-        if (e.status && e.status >= 400 && e.status < 500) { console.warn('dropped write', o, e); if (e.code === '54000') toast('הרשימה מלאה מדי. מחקו פריטים או היסטוריה.'); }
+        if (e.status && e.status >= 400 && e.status < 500) { console.warn('refused write', o, e); setFail([...getFail(), { o, why: e.code || String(e.status), at: Date.now() }].slice(-60)); }
         else throw e;
       }
       OUT.shift(); LS.set('shop.out.' + H.hid, OUT); sent++;
@@ -303,7 +303,7 @@ async function pull() {
       if (x.x) { if (old) { delete D[x.c][x.i]; ch.push({ c: x.c, i: x.i, old, nw: null }); } }
       else if (!old || canon(old) !== canon(x.d)) { D[x.c][x.i] = x.d; ch.push({ c: x.c, i: x.i, old, nw: x.d }); }
     }
-    for (const o of OUT) { // keep my unsent changes on top
+    for (const o of [...getFail().map(f => f.o), ...OUT]) { // keep my unsent changes on top
       if (o.op === 'put') D[o.c][o.i] = o.d;
       else if (o.op === 'patch' && D[o.c][o.i]) D[o.c][o.i] = { ...D[o.c][o.i], ...o.d };
       else if (o.op === 'del') delete D[o.c][o.i];
@@ -327,6 +327,26 @@ function connectRealtime() {
 }
 function notifyPeers() { try { rtChan?.send({ type: 'broadcast', event: 'chg', payload: { t: Date.now() } }); } catch {} }
 function setNet(ok) { $('#net').hidden = ok; }
+// changes the server refused: kept on this phone and shown, never dropped silently
+const getFail = () => H ? LS.get('shop.fail.' + H.hid, []) : [];
+function setFail(f) { if (!H) return; LS.set('shop.fail.' + H.hid, f); showFail(); }
+const FAIL_WHY = { '22023': 'הנתונים לא תקינים או גדולים מדי', '54000': 'אין מקום ברשימה. מחקו היסטוריה או פריטים ישנים', '42501': 'אין הרשאה' };
+const COL_HE = { items: 'פריט', msgs: 'הודעה', weekly: 'רשימה שבועית', prices: 'מוצר', meta: 'הגדרה', trips: 'קנייה', members: 'בן משפחה', lists: 'רשימה שמורה' };
+function showFail() {
+  let el = $('#fail'); const n = getFail().length;
+  if (!el) { el = document.createElement('div'); el.id = 'fail'; el.className = 'fail'; el.hidden = true; $('#net').after(el); el.onclick = failSheet; }
+  el.hidden = !n; if (n) el.innerHTML = `<span>⚠️ ${n === 1 ? 'שינוי אחד לא נשמר' : n + ' שינויים לא נשמרו'} בשרת</span><button type="button">פרטים</button>`;
+}
+function failSheet() {
+  const F = getFail(); if (!F.length) return;
+  const what = f => { const o = f.o, d = o.d || D[o.c]?.[o.i] || {}; return `${o.op === 'del' ? 'מחיקת ' : ''}${COL_HE[o.c] || o.c}${d.name ? ': ' + d.name : d.text ? ': ' + String(d.text).slice(0, 40) : ''}`; };
+  openSheet(`<h2>שינויים שלא נשמרו</h2><p>השרת לא קיבל את השינויים האלה, ולכן בני המשפחה לא רואים אותם. הם עדיין שמורים בטלפון הזה.</p>
+    <div class="card blist">${F.map(f => `<div class="trow"><span><b>${esc(what(f))}</b><small>${esc(FAIL_WHY[f.why] || 'השרת דחה את השינוי')} · ${new Date(f.at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></span></div>`).join('')}</div>
+    <div class="btns"><button type="button" class="btn pri wide" id="fR">לנסות שוב</button><button type="button" class="btn del" id="fX">לבטל ולהציג מה שבשרת</button></div>`, p => {
+    p.querySelector('#fR').onclick = () => { const ops = getFail().map(f => f.o); setFail([]); OUT.unshift(...ops); LS.set('shop.out.' + H.hid, OUT); closeSheet(); flush(); toast('שולח שוב…'); };
+    p.querySelector('#fX').onclick = () => { for (const f of getFail()) delete D[f.o.c]?.[f.o.i]; setFail([]); SEQ = 0; closeSheet(); pull(); toast('מוצג מה שנשמר בשרת'); };
+  });
+}
 function lostHousehold() {
   toast('הקישור לרשימה כבר לא תקף. צריך להצטרף מחדש.');
   LS.del('shop.h'); H = null; showOnboarding();
@@ -342,7 +362,18 @@ const rem = it => Math.max(0, r2((+it.qty || 0) - (+it.got || 0)));
 const PLU = { 'חבילה': 'חבילות', 'מארז': 'מארזים', 'מגש': 'מגשים', 'תבנית': 'תבניות', 'שישייה': 'שישיות', 'בקבוק': 'בקבוקים', 'פחית': 'פחיות', 'שקית': 'שקיות', 'קרטון': 'קרטונים' };
 const qtyTxt = (q, u) => { u = u || 'יח׳'; const n = r2(q); return `${n} ${n > 1 && PLU[u] ? PLU[u] : u}`; };
 const stores = () => D.meta.stores?.list || [];
-const trip = () => D.meta.trip || null;
+const tripKey = () => 'trip.' + (ME?.id || 'x');
+// my own trip (an older shared 'trip' record counts if it is mine)
+const trip = () => D.meta[tripKey()] || (D.meta.trip?.by === ME?.id ? D.meta.trip : null);
+const myTripId = () => D.meta[tripKey()] ? tripKey() : (D.meta.trip?.by === ME?.id ? 'trip' : tripKey());
+// other family members shopping right now (a trip left open for over 12 hours is ignored)
+function otherTrips() {
+  const seen = new Set();
+  return Object.entries(D.meta || {}).filter(([k, v]) => (k === 'trip' || k.startsWith('trip.')) && v?.active && v.by && v.by !== ME?.id && Date.now() - (+v.start || 0) < 12 * 3600e3)
+    .map(([, v]) => v).filter(v => !seen.has(v.by) && seen.add(v.by));
+}
+// items put in the cart by me, or by someone who is no longer shopping
+const mineGot = it => !it.gotBy || it.gotBy === ME?.id || !otherTrips().some(t => t.by === it.gotBy);
 const storeName = () => stores().find(s => s.id === curStoreId())?.name || '';
 const DAY = 864e5;
 // purchase dates of a product (one per day, last 10)
@@ -436,7 +467,7 @@ function addParts(parts, undo, opts = {}) {
 }
 function gotNames(names, undo) {
   const chips = [];
-  for (const n of names) { const it = findItem(n); if (!it) continue; const prev = it.got || 0; patch('items', it.id, { got: +it.qty }); undo.push(() => patch('items', it.id, { got: prev })); chips.push({ id: it.id, n: it.name, q: it.qty, u: it.unit, t: 'got' }); }
+  for (const n of names) { const it = findItem(n); if (!it) continue; const prev = it.got || 0; patch('items', it.id, { got: +it.qty, gotBy: ME.id }); undo.push(() => patch('items', it.id, { got: prev })); chips.push({ id: it.id, n: it.name, q: it.qty, u: it.unit, t: 'got' }); }
   return chips;
 }
 function rmNames(names, undo) {
@@ -444,9 +475,19 @@ function rmNames(names, undo) {
   for (const n of names) { const it = findItem(n); if (!it) continue; const { id, ...data } = it; del('items', id); undo.push(() => put('items', id, data)); chips.push({ id, n: it.name, q: it.qty, u: it.unit, t: 'rm' }); }
   return chips;
 }
-function say(text, chips = [], extra = {}) { const id = gid('m'); put('msgs', id, { kind: 'm', text, by: ME.id, at: Date.now(), chips, ...extra }); return id; }
-function sys(ev, data = {}) { put('msgs', gid('m'), { kind: 'sys', ev, by: ME.id, at: Date.now(), ...data }); }
-function ask(text, opts, itemId) { put('msgs', gid('m'), { kind: 'q', text, opts, itemId: itemId || null, by: ME.id, at: Date.now(), ans: null, ansBy: null }); }
+function say(text, chips = [], extra = {}) {
+  const id = gid('m'); put('msgs', id, { kind: 'm', text, by: ME.id, at: Date.now(), chips, ...extra });
+  const nw = chips.filter(c => c.t === 'new').map(c => c.n); if (nw.length) pushItems(nw);
+  return id;
+}
+function sys(ev, data = {}) {
+  put('msgs', gid('m'), { kind: 'sys', ev, by: ME.id, at: Date.now(), ...data });
+  if (ev === 'start') { const st = stores().find(s => s.id === data.store)?.name; pushOut('trip', `${ME.name} בקנייה עכשיו`, `${st ? 'ב' + st + '. ' : ''}רוצים להוסיף משהו?`, 'add'); }
+}
+function ask(text, opts, itemId) {
+  put('msgs', gid('m'), { kind: 'q', text, opts, itemId: itemId || null, by: ME.id, at: Date.now(), ans: null, ansBy: null });
+  pushOut('q', `שאלה מ${ME.name}`, text, 'chat');
+}
 
 function handleText(raw) {
   const t = raw.trim(); if (!t) return;
@@ -479,6 +520,7 @@ function answer(mid, i) {
   const opt = m.opts?.[i]; if (opt == null) return;
   patch('msgs', mid, { ans: opt, ansBy: ME.id, ansAt: Date.now() });
   if (m.itemId && D.items[m.itemId]) patch('items', m.itemId, { pick: opt });
+  pushOut('ans', `תשובה מ${ME.name}`, `${m.text} ← ${opt}`, 'shop');
 }
 
 /* ---------- remote events → pop-ups ---------- */
@@ -502,9 +544,61 @@ function onRemote(changes, first) {
 }
 function pop(text, title) {
   toast(text, { ms: 5000 });
-  if (document.hidden && title && 'Notification' in window && Notification.permission === 'granted' && LS.get('shop.notify', false)) {
+  if (document.hidden && title && !LS.get('shop.push', false) && 'Notification' in window && Notification.permission === 'granted' && LS.get('shop.notify', false)) {
     navigator.serviceWorker?.ready.then(r => r.showNotification(title, { body: text, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: 'shop', renotify: true, lang: 'he', dir: 'rtl' })).catch(() => {});
   }
+}
+
+/* ---------- notifications to the phone (also when the app is closed) ---------- */
+const VAPID = 'BLHeY-uOx1Ttei3W2X82nKSUSy71iG8fw2_gmACAcxzdvI0D0MA_Asi3wVLGV-cFHXs19ay2NTT5wDgmsRe_jHE';
+const pushOk = () => 'PushManager' in window && 'serviceWorker' in navigator && 'Notification' in window;
+const b64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+const subKey = e => 'k' + hash(e);
+async function subscribePush() {
+  const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, r) => setTimeout(() => r(new Error('no_sw')), 8000))]);
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID) });
+  const j = sub.toJSON(), me = D.members[ME.id], cur = me?.push || {};
+  const entry = { e: j.endpoint, k: j.keys.p256dh, a: j.keys.auth, at: Date.now() };
+  const next = { ...cur, [subKey(j.endpoint)]: entry };
+  if (me) patch('members', ME.id, { push: next }); else put('members', ME.id, { name: ME.name, at: Date.now(), push: next });
+  LS.set('shop.push', true); LS.set('shop.notify', true); LS.set('shop.pushAt', Date.now());
+}
+async function enablePush() {
+  if (!pushOk()) { toast('הטלפון הזה לא תומך בהתראות'); return false; }
+  const perm = await Notification.requestPermission().catch(() => 'denied');
+  if (perm !== 'granted') { toast('ההתראות חסומות. אפשר להפעיל בהגדרות הטלפון ← אפליקציות ← קניות ← התראות'); return false; }
+  try { await subscribePush(); toast('התראות הופעלו 🔔'); return true; }
+  catch (e) { console.warn('push', e); toast('לא הצלחתי להפעיל התראות. נסו שוב.'); return false; }
+}
+async function disablePush() {
+  try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) { const cur = { ...(D.members[ME.id]?.push || {}) }; delete cur[subKey(sub.endpoint)]; patch('members', ME.id, { push: cur }); await sub.unsubscribe(); } } catch {}
+  LS.set('shop.push', false); LS.set('shop.notify', false);
+}
+async function togglePush() { if (LS.get('shop.push', false)) { await disablePush(); toast('ההתראות כובו'); } else await enablePush(); if (!$('#sheet').hidden && $('#sNo')) $('#sNo').textContent = pushLabel(); }
+const pushLabel = () => LS.get('shop.push', false) ? 'התראות פועלות. לחצו לכיבוי' : 'הפעלת התראות';
+// keep this phone's registration fresh (once a day)
+function ensurePush() {
+  if (!pushOk() || Notification.permission !== 'granted' || !(LS.get('shop.push', false) || LS.get('shop.notify', false))) return;
+  const mine = Object.values(D.members[ME.id]?.push || {});
+  if (LS.get('shop.pushAt', 0) > Date.now() - DAY && mine.length) return;
+  setTimeout(() => subscribePush().catch(e => console.warn('push refresh', e)), 3000);
+}
+function offerPush() {
+  if (!H || !pushOk() || Notification.permission !== 'default' || LS.get('shop.askedPush', false)) return;
+  LS.set('shop.askedPush', true);
+  toast('לקבל התראה כשמישהו מוסיף פריט או יוצא לקנייה?', { act: { label: 'הפעלה', fn: enablePush }, ms: 15000 });
+}
+// tell the rest of the family
+const othersHavePush = () => Object.entries(D.members || {}).some(([id, m]) => id !== ME?.id && m?.push && Object.keys(m.push).length);
+function pushOut(tag, title, body, go) {
+  if (!H || !othersHavePush()) return;
+  fetch(`${API}/functions/v1/notify`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ hid: H.hid, secret: H.secret, from: ME.id, tag, title, body, go }) }).catch(() => {});
+}
+let pushItemsT, pushItemsQ = [];
+function pushItems(names) {
+  pushItemsQ.push(...names); clearTimeout(pushItemsT);
+  pushItemsT = setTimeout(() => { const n = [...new Set(pushItemsQ)]; pushItemsQ = []; if (n.length) pushOut('items', n.length === 1 ? 'נוסף לרשימה' : `נוספו ${n.length} פריטים`, `${ME.name}: ${n.slice(0, 12).join(', ')}${n.length > 12 ? '…' : ''}`, otherTrips().length ? 'shop' : 'list'); }, 2500);
 }
 
 /* ---------- autocomplete ---------- */
@@ -573,7 +667,7 @@ function toast(text, o = {}) {
 }
 
 /* ---------- rendering ---------- */
-let tab = 'chat', rT;
+let tab = LS.get('shop.tab', 'list'), rT;
 const renderSoon = () => { cancelAnimationFrame(rT); rT = requestAnimationFrame(render); };
 function render() {
   if (!H || !ME) return;
@@ -584,10 +678,14 @@ function renderHead() {
   const t = totals();
   $('#sub').textContent = !loaded && !items().length ? 'טוען…' : t.need ? `${t.need} פריטים · כ־${fmt(t.left)} ₪` : 'הרשימה ריקה';
   const c = $('#cnt'); c.hidden = !t.need; c.textContent = t.need;
-  const tr = trip(), live = $('#live');
+  const tr = trip(), live = $('#live'), others = otherTrips();
+  const stN = t => stores().find(s => s.id === t.store)?.name || '';
   if (tr?.active && $('#shop').hidden) {
-    const st = stores().find(s => s.id === tr.store);
-    live.innerHTML = `<span>${esc(tr.by === ME.id ? 'הקנייה שלך פתוחה' : nmOther(tr.by) + ' בקנייה עכשיו')}${st ? ' · ' + esc(st.name) : ''}</span><button type="button" data-act="open-shop">${tr.by === ME.id ? 'חזרה לקנייה' : 'פתיחה'}</button>`;
+    live.innerHTML = `<span>הקנייה שלך פתוחה${stN(tr) ? ' · ' + esc(stN(tr)) : ''}${others.length ? ' · גם ' + esc(others.map(o => nmOther(o.by)).join(' ו')) + ' בקנייה' : ''}</span><button type="button" data-act="open-shop">חזרה לקנייה</button>`;
+    live.hidden = false;
+  } else if (others.length && $('#shop').hidden) {
+    const o = others[0];
+    live.innerHTML = `<span>${esc(others.map(x => nmOther(x.by)).join(' ו'))} בקנייה עכשיו${others.length === 1 && stN(o) ? ' · ' + esc(stN(o)) : ''}</span><button type="button" data-act="addnow">להוסיף משהו</button>`;
     live.hidden = false;
   } else live.hidden = true;
   $('#goShop span').textContent = tr?.active ? 'לקנייה' : 'קנייה';
@@ -749,7 +847,7 @@ let wakeLock = null;
 async function keepAwake() { try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch {} }
 function openShop() {
   const tr = trip();
-  if (!tr?.active) { const st = LS.get('shop.store', ''); put('meta', 'trip', { active: true, by: ME.id, store: st, start: Date.now() }); sys('start', { store: st }); }
+  if (!tr?.active) { const st = LS.get('shop.store', ''); put('meta', tripKey(), { active: true, by: ME.id, store: st, start: Date.now() }); sys('start', { store: st }); }
   $('#shop').hidden = false; history.pushState({ shop: 1 }, ''); keepAwake(); renderShop(); renderHead();
 }
 function hideShop(fromPop) { if ($('#shop').hidden) return; $('#shop').hidden = true; if (!fromPop && history.state?.shop) history.back(); render(); }
@@ -769,9 +867,10 @@ function renderShop() {
       return `<div class="srow ${fresh.has(it.id) ? 'fresh' : ''}" data-row="${esc(it.id)}"><button type="button" class="tap" data-got="${esc(it.id)}"><span class="box">${svg('check')}</span><span class="sn"><b>${esc(it.name)}</b><small>${esc(sm)}</small></span><span class="sp">${it.price != null ? fmt(it.price * r) + ' ₪' : ''}</span></button><button type="button" class="more" aria-label="אפשרויות" data-sitem="${esc(it.id)}">${svg('dots')}</button></div>`;
     }).join('') + `</div>`;
   }
-  if (got.length) html += `<details class="done" data-done ${doneOpen ? 'open' : ''}><summary><span>נקנו (${got.length})</span><span>${svg('down')}</span></summary><div class="card">${got.map(it => `<div class="srow isgot"><button type="button" class="tap" data-unget="${esc(it.id)}"><span class="box">${svg('check')}</span><span class="sn"><b>${esc(it.name)}</b><small>${esc(qtyTxt(Math.min(+it.got, +it.qty), it.unit))} · לחיצה מחזירה לרשימה</small></span><span class="sp">${it.price != null ? fmt(it.price * Math.min(+it.got, +it.qty)) + ' ₪' : ''}</span></button></div>`).join('')}</div></details>`;
+  if (got.length) html += `<details class="done" data-done ${doneOpen ? 'open' : ''}><summary><span>נקנו (${got.length})</span><span>${svg('down')}</span></summary><div class="card">${got.map(it => `<div class="srow isgot"><button type="button" class="tap" data-unget="${esc(it.id)}"><span class="box">${svg('check')}</span><span class="sn"><b>${esc(it.name)}</b><small>${esc(qtyTxt(Math.min(+it.got, +it.qty), it.unit))}${it.gotBy && it.gotBy !== ME.id ? ' · לקח/ה ' + esc(nmOther(it.gotBy)) : ''} · לחיצה מחזירה לרשימה</small></span><span class="sp">${it.price != null ? fmt(it.price * Math.min(+it.got, +it.qty)) + ' ₪' : ''}</span></button></div>`).join('')}</div></details>`;
   const body = $('#shBody'), top = body.scrollTop; body.innerHTML = html; body.scrollTop = top;
-  const t = totals();
+  const t = totals(), myCart = got.filter(mineGot).reduce((s2, it) => s2 + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
+  t.cart = myCart;
   $('#shCart').textContent = fmt(t.cart) + ' ₪';
   $('#shOf').textContent = `מתוך כ־${fmt(t.est)} ₪${t.noPrice ? ` · ${t.noPrice} בלי מחיר` : ''}`;
   $('#shProg').style.width = (t.est ? Math.min(100, t.cart / t.est * 100) : 0) + '%';
@@ -779,24 +878,25 @@ function renderShop() {
 function markGot(id, btnRow) {
   const it = D.items[id]; if (!it) return;
   btnRow?.classList.add('going');
-  setTimeout(() => { patch('items', id, { got: +it.qty }); }, 260);
+  setTimeout(() => { patch('items', id, { got: +it.qty, gotBy: ME.id }); }, 260);
 }
 function finishTrip() {
-  const got = items().filter(it => (+it.got || 0) > 0);
+  const got = items().filter(it => (+it.got || 0) > 0 && mineGot(it));
   const total = got.reduce((s, it) => s + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
   const tr = trip(), stName = stores().find(s => s.id === tr?.store)?.name || '';
   const now = Date.now(), tid = gid('t');
   for (const it of got) {
     remember(it, false, { at: now, q: Math.min(+it.got, +it.qty) });
-    if (+it.got >= +it.qty) del('items', it.id); else patch('items', it.id, { qty: r2(+it.qty - +it.got), got: 0 });
+    if (+it.got >= +it.qty) del('items', it.id); else patch('items', it.id, { qty: r2(+it.qty - +it.got), got: 0, gotBy: null });
   }
   put('trips', tid, { at: now, by: ME.id, store: stName, total: r2(total), count: got.length, items: got.slice(0, 150).map(it => ({ n: it.name, q: r2(Math.min(+it.got, +it.qty)), u: it.unit, p: it.price ?? null, c: catName(it.cat) })) });
-  put('meta', 'trip', { active: false, by: ME.id, end: Date.now(), store: tr?.store ?? '' });
+  put('meta', tripKey(), { active: false, by: ME.id, end: Date.now(), store: tr?.store ?? '' });
+  if (D.meta.trip?.active && D.meta.trip.by === ME.id) patch('meta', 'trip', { active: false, end: Date.now() });
   sys('end', { count: got.length, total: r2(total) });
   try { wakeLock?.release(); } catch {}
   hideShop(); closeSheet(); toast(`הקנייה נשמרה: כ־${fmt(total)} ₪ · החודש: כ־${fmt(monthSum())} ₪`, { act: { label: '📷 צילום קבלה', fn: () => receiptPick(tid) }, ms: 10000 });
 }
-function setStore(id) { LS.set('shop.store', id); const tr = trip(); if (tr?.active) patch('meta', 'trip', { store: id }); renderShop(); }
+function setStore(id) { LS.set('shop.store', id); const tr = trip(); if (tr?.active) patch('meta', myTripId(), { store: id }); renderShop(); }
 
 /* ---------- sheets ---------- */
 function openSheet(html, bind) { $('#panel').innerHTML = html; $('#sheet').hidden = false; bind?.($('#panel')); const f = $('#panel').querySelector('input,select,button'); f?.focus({ preventScroll: true }); }
@@ -861,7 +961,7 @@ function shopItem(id) {
     show();
     p.querySelector('#gM').onclick = () => { got = Math.max(0, r2(got - step)); show(); };
     p.querySelector('#gP').onclick = () => { got = r2(got + step); show(); };
-    p.querySelector('#eS').onclick = () => { const pr = num(p.querySelector('#eP').value); const v = { got, price: pr }; if (got > +it.qty) v.qty = got; patch('items', id, v); remember({ ...it, ...v }); closeSheet(); };
+    p.querySelector('#eS').onclick = () => { const pr = num(p.querySelector('#eP').value); const v = { got, gotBy: got > 0 ? ME.id : null, price: pr }; if (got > +it.qty) v.qty = got; patch('items', id, v); remember({ ...it, ...v }); closeSheet(); };
     p.querySelector('#eD').onclick = () => { const { id: _, ...data } = it; del('items', id); closeSheet(); toast('הוסר', { undo: () => put('items', id, data) }); };
     p.querySelector('#eAsk').onclick = () => {
       const t = p.querySelector('#eA').value.trim(); if (!t) return;
@@ -1183,13 +1283,14 @@ function quickAdd() {
   });
 }
 function confirmFinish() {
-  const got = items().filter(it => (+it.got || 0) > 0), left = items().filter(it => rem(it) > 0).length;
+  const got = items().filter(it => (+it.got || 0) > 0 && mineGot(it)), left = items().filter(it => rem(it) > 0).length;
   const total = got.reduce((s, it) => s + (it.price != null ? it.price * Math.min(+it.got, +it.qty) : 0), 0);
   openSheet(`<h2>לסיים את הקנייה?</h2><p>נקנו ${got.length} פריטים בכ־${fmt(total)} ₪.${left ? ` ${left} פריטים שלא נקנו יישארו ברשימה.` : ''}</p><p class="muted">אחרי הסיום אפשר לצלם את הקבלה, והמחירים יתעדכנו לפי מה ששילמתם.</p>
     <div class="btns"><button type="button" class="btn pri wide" id="fY">סיום ושמירה</button><button type="button" class="btn" id="fN">עוד לא</button></div>`, p => {
     p.querySelector('#fY').onclick = finishTrip; p.querySelector('#fN').onclick = closeSheet;
   });
 }
+function saveMe() { if (D.members[ME.id]) patch('members', ME.id, { name: ME.name, at: Date.now() }); else put('members', ME.id, { name: ME.name, at: Date.now() }); }
 function inviteLink() { return `${location.origin}${location.pathname}#join=${H.hid}.${H.secret}`; }
 async function shareInvite() {
   const url = inviteLink(), text = 'הצטרפו לרשימת הקניות של הבית:';
@@ -1216,10 +1317,10 @@ function settingsSheet() {
     <hr><h2>חנויות</h2><p>לכל חנות סדר מחלקות משלה, כדי שבמצב קנייה הרשימה תהיה בסדר של המעברים.</p>
     <div class="srows">${st.map(s => `<div class="sline"><span>${esc(s.name)}</span><button type="button" class="btn" data-act="order" data-id="${esc(s.id)}">סידור מחלקות</button></div>`).join('') || '<p>עוד לא הוגדרו חנויות.</p>'}</div>
     <div class="btns"><button type="button" class="btn" data-act="add-store">+ הוספת חנות</button></div>
-    ${canNotify ? `<hr><h2>התראות</h2><p>התראה כשמישהו מוסיף פריט או שואל שאלה, גם כשהאפליקציה ברקע.</p><div class="btns"><button type="button" class="btn" id="sNo">${LS.get('shop.notify', false) && Notification.permission === 'granted' ? 'התראות פועלות. לחצו לכיבוי' : 'הפעלת התראות'}</button></div>` : ''}
+    ${canNotify ? `<hr><h2>התראות</h2><p>התראה לטלפון כשמישהו מוסיף פריט, שואל שאלה או יוצא לקנייה. מגיעה גם כשהאפליקציה סגורה.</p><div class="btns"><button type="button" class="btn" id="sNo">${pushLabel()}</button></div>` : ''}
     <hr><h2>ניקיון</h2><div class="btns"><button type="button" class="btn del" id="sClr">מחיקת היסטוריית הצ'אט</button><button type="button" class="btn del" id="sOut">יציאה מהרשימה במכשיר הזה</button></div>
     <p style="margin-top:14px;font-size:13px">המחירים הם הערכה בלבד. המחיר שמוזן ידנית נזכר לפעם הבאה.</p>`, p => {
-    p.querySelector('#sMeS').onclick = () => { const n = p.querySelector('#sMe').value.trim(); if (!n) return; ME.name = n; LS.set('shop.me', ME); put('members', ME.id, { name: n, at: Date.now() }); toast('השם נשמר'); };
+    p.querySelector('#sMeS').onclick = () => { const n = p.querySelector('#sMe').value.trim(); if (!n) return; ME.name = n; LS.set('shop.me', ME); saveMe(); toast('השם נשמר'); };
     p.querySelector('#sInv').onclick = shareInvite;
     Promise.all([googleOn(), session()]).then(([on, s]) => {
       const g = p.querySelector('#sG'); if (!g || (!on && !s)) return;
@@ -1233,11 +1334,7 @@ function settingsSheet() {
     });
     p.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { const v = b.dataset.fs; LS.set('shop.fs', v); if (v) document.documentElement.dataset.fs = v; else delete document.documentElement.dataset.fs; p.querySelectorAll('[data-fs]').forEach(x => x.classList.toggle('on', x === b)); });
     const no = p.querySelector('#sNo');
-    if (no) no.onclick = async () => {
-      if (LS.get('shop.notify', false) && Notification.permission === 'granted') { LS.set('shop.notify', false); no.textContent = 'הפעלת התראות'; return; }
-      const r = await Notification.requestPermission().catch(() => 'denied');
-      if (r === 'granted') { LS.set('shop.notify', true); no.textContent = 'התראות פועלות. לחצו לכיבוי'; toast('התראות הופעלו'); } else toast('ההתראות חסומות בהגדרות הטלפון');
-    };
+    if (no) no.onclick = togglePush;
     p.querySelector('#sClr').onclick = () => { if (p.querySelector('#sClr').dataset.ok) { Object.keys(D.msgs).forEach(id => del('msgs', id)); closeSheet(); toast('הצ\'אט נמחק'); } else { p.querySelector('#sClr').dataset.ok = 1; p.querySelector('#sClr').textContent = 'לחצו שוב לאישור'; } };
     p.querySelector('#sOut').onclick = async () => { if (p.querySelector('#sOut').dataset.ok) { await authClient()?.auth.signOut({ scope: 'local' }).catch(() => {}); LS.del('shop.linked'); LS.del('shop.h'); location.hash = ''; location.reload(); } else { p.querySelector('#sOut').dataset.ok = 1; p.querySelector('#sOut').textContent = 'בטוח? לחצו שוב'; } };
   });
@@ -1350,7 +1447,7 @@ async function joinHousehold(j) {
 async function enter(h, isNew) {
   H = h; LS.set('shop.h', H); loadCache();
   history.replaceState(null, '', location.pathname + location.search);
-  put('members', ME.id, { name: ME.name, at: Date.now() });
+  saveMe();
   $('#onb').hidden = true; start();
   session().then(s => { if (s) linkGoogle(true); });
   if (isNew) openSheet(`<h2>הרשימה מוכנה</h2><p>עכשיו מזמינים את בני המשפחה. כל מי שפותח את הקישור מצטרף לאותה רשימה.</p>
@@ -1363,7 +1460,7 @@ async function enter(h, isNew) {
 /* ---------- events ---------- */
 function setPh() { $('#txt').placeholder = tab !== 'weekly' ? 'כתבו מה צריך: חלב, 2 לחם, ביצים' : curL === 'weekly' || !D.lists?.[curL] ? 'הוספה לרשימה השבועית: חלב, 2 לחם…' : `הוספה ל"${D.lists[curL].name}"…`; }
 function setTab(t) {
-  tab = t;
+  tab = ['chat', 'list', 'weekly'].includes(t) ? t : 'list'; t = tab; LS.set('shop.tab', t);
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + t));
   setPh();
@@ -1386,7 +1483,7 @@ document.addEventListener('click', e => {
   if (d.sitem) return shopItem(d.sitem);
   if (d.ans) return answer(d.ans, +d.i);
   if (d.got) return markGot(d.got, t.closest('.srow'));
-  if (d.unget) { patch('items', d.unget, { got: 0 }); return; }
+  if (d.unget) { patch('items', d.unget, { got: 0, gotBy: null }); return; }
   if (d.dq) { const it = D.items[d.dq]; if (!it) return; const nq = r2(+it.qty + +d.d); if (nq - (+it.got || 0) <= 0) { const { id, ...data } = it; del('items', it.id); toast(`${it.name} הוסר`, { undo: () => put('items', id, data) }); } else patch('items', it.id, { qty: nq }); return; }
   if (d.store !== undefined) return setStore(d.store);
   switch (d.act) {
@@ -1401,6 +1498,8 @@ document.addEventListener('click', e => {
     case 'wnone': wsel.clear(); LS.set('shop.wsel', []); return renderLists();
     case 'lnew': return saveListSheet(false);
     case 'spend': return spendSheet(0);
+    case 'addnow': setTab('list'); txt.focus(); return;
+    case 'push': return togglePush();
     case 'snz': { const snz = LS.get('shop.snz', {}), now = Date.now(); for (const [k, v] of Object.entries(snz)) if (v < now) delete snz[k]; for (const d of dueList(50)) snz[d.k] = now + Math.max(2, d.every * 0.5) * DAY; LS.set('shop.snz', snz); return render(); }
     case 'lsave': return saveListSheet(true);
     case 'lren': { const l = curList(); if (!l) return; const n = (prompt('שם חדש לרשימה', l.name) || '').trim().slice(0, 30); if (n && n !== l.name) { patch('lists', l.id, { name: n }); setPh(); } return; }
@@ -1474,12 +1573,16 @@ $('#mic').onclick = () => {
   } catch { rec = null; $('#mic').classList.remove('rec'); }
 };
 
+function handleGo(go) {
+  if (!$('#sheet').hidden) closeSheet();
+  if (go === 'shop') openShop(); else if (go === 'add') { setTab('list'); quickAdd(); } else if (go === 'list') setTab('list'); else if (go === 'chat') setTab('chat'); else if (go === 'spend') { setTab('list'); spendSheet(0); }
+}
 /* ---------- start ---------- */
 let started = false;
 function start() {
   if (started) { render(); return; }
   started = true;
-  render(); pull(); flush();
+  setTab(tab); showFail(); pull(); flush();
   const rt = () => connectRealtime();
   if (window.supabase) rt(); else window.addEventListener('load', rt);
   setInterval(() => { if (!document.hidden) pull(); }, REALTIME ? 25000 : 3000);
@@ -1490,13 +1593,12 @@ function start() {
   const shared = new URLSearchParams(location.search).get('text') || new URLSearchParams(location.search).get('title');
   if (shared) { txt.value = shared; grow(); setTab('chat'); history.replaceState(null, '', location.pathname); }
   const go = new URLSearchParams(location.search).get('go');
-  if (go) {
-    history.replaceState(null, '', location.pathname);
-    if (go === 'shop') openShop(); else if (go === 'add') { setTab('list'); quickAdd(); } else if (go === 'list') setTab('list'); else if (go === 'spend') { setTab('list'); spendSheet(0); }
-  }
+  if (go) { history.replaceState(null, '', location.pathname); handleGo(go); }
+  navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.go) handleGo(e.data.go); });
+  setTimeout(offerPush, 8000); ensurePush();
 }
 syncBtns();
-if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (!LOCAL || /[?&]sw=1/.test(location.search))) navigator.serviceWorker.register('sw.js').catch(() => {});
 const j = parseJoin(location.hash);
 const fromGoogle = /[?&]code=/.test(location.search) && !!LS.get('shop.gAfter', '');
 if (H && ME?.name && !(j && j.hid !== H.hid)) { if (j) history.replaceState(null, '', location.pathname + location.search); loadCache(); start(); authReturn(); }

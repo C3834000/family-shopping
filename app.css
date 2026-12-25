@@ -360,3 +360,8 @@ header .shopbtn{font-size:calc(15px*min(var(--fs),1.15));padding:0 14px 0 12px;f
 #panel .btns{flex-wrap:wrap}
 #panel .btns .btn{white-space:nowrap}
 a.btn{text-decoration:none;color:inherit;display:inline-flex;align-items:center;justify-content:center}
+
+/* changes the server refused */
+.fail{display:flex;align-items:center;gap:8px;padding:8px 14px;background:light-dark(#fde8e4,#3a1c17);color:light-dark(#8a2b1a,#ffb4a6);font-size:calc(14px*min(var(--fs),1.15));cursor:pointer}
+.fail span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fail button{font-weight:700;text-decoration:underline;color:inherit;flex:none}
